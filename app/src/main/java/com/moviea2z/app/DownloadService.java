@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -100,7 +101,7 @@ public class DownloadService extends Service {
                         break;
                     }
                     try {
-                        Thread.sleep(2000);
+                        Thread.sleep(1500);
                     } catch (InterruptedException ignored) {
                     }
                     if (item.id.equals(pauseRequestedId)) {
@@ -134,7 +135,13 @@ public class DownloadService extends Service {
 
     private int downloadWithResume(DownloadRepository repo, DownloadItem item) {
         try {
-            if (item.url == null || (!item.url.startsWith("http://") && !item.url.startsWith("https://"))) {
+            String fixedUrl = DownloadRepository.normalizeUrl(item.url);
+            if (!fixedUrl.equals(item.url)) {
+                item.url = fixedUrl;
+                repo.saveItems();
+            }
+
+            if (!item.url.startsWith("http://") && !item.url.startsWith("https://")) {
                 item.status = DownloadItem.STATUS_FAILED;
                 repo.saveItems();
                 repo.notifyListeners();
@@ -151,15 +158,17 @@ public class DownloadService extends Service {
 
             Request.Builder reqBuilder = new Request.Builder()
                     .url(item.url)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36")
-                    .header("Referer", "https://moviea2z.infinityfreeapp.com/");
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36");
 
-            try {
-                String cookies = CookieManager.getInstance().getCookie(item.url);
-                if (cookies != null && !cookies.isEmpty()) {
-                    reqBuilder.header("Cookie", cookies);
+            if (item.url.contains("moviea2z.infinityfreeapp.com")) {
+                reqBuilder.header("Referer", "https://moviea2z.infinityfreeapp.com/");
+                try {
+                    String cookies = CookieManager.getInstance().getCookie(item.url);
+                    if (cookies != null && !cookies.isEmpty()) {
+                        reqBuilder.header("Cookie", cookies);
+                    }
+                } catch (Throwable ignored) {
                 }
-            } catch (Throwable ignored) {
             }
 
             if (existingBytes > 0) {
@@ -176,7 +185,16 @@ public class DownloadService extends Service {
                     return 0;
                 }
 
-                if (!response.isSuccessful() || response.body() == null) {
+                String ctype = response.header("Content-Type", "");
+                if (!response.isSuccessful() || response.body() == null ||
+                        (ctype != null && ctype.toLowerCase().contains("text/html"))) {
+                    if (item.url.contains("proxy.php") && item.url.contains("url=")) {
+                        String inner = Uri.parse(item.url).getQueryParameter("url");
+                        if (inner != null && (inner.startsWith("http://") || inner.startsWith("https://"))) {
+                            item.url = inner;
+                            repo.saveItems();
+                        }
+                    }
                     return 0;
                 }
 
