@@ -1,9 +1,12 @@
 package com.moviea2z.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.CookieManager;
@@ -13,16 +16,21 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.ImageButton;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
+
+import org.json.JSONObject;
 
 import java.util.List;
 
@@ -36,16 +44,21 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private View downloadsContainer;
     private TextView tvEmptyDownloads;
     private TextView tvStorageInfo;
+    private TextView tvDownloadsHeader;
+    private ImageButton btnSeriesBack;
     private BottomNavigationView bottomNav;
 
     private DownloadRepository repo;
     private DownloadsAdapter adapter;
+    private String currentSeriesId = null;
+    private String currentSeriesTitle = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        requestNotifPermissionIfNeeded();
         repo = DownloadRepository.getInstance(this);
 
         webContainer = findViewById(R.id.webContainer);
@@ -54,7 +67,15 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         webProgressBar = findViewById(R.id.webProgressBar);
         tvEmptyDownloads = findViewById(R.id.tvEmptyDownloads);
         tvStorageInfo = findViewById(R.id.tvStorageInfo);
+        tvDownloadsHeader = findViewById(R.id.tvDownloadsHeader);
+        btnSeriesBack = findViewById(R.id.btnSeriesBack);
         bottomNav = findViewById(R.id.bottomNav);
+
+        btnSeriesBack.setOnClickListener(v -> {
+            currentSeriesId = null;
+            currentSeriesTitle = "";
+            refreshDownloadsUI();
+        });
 
         setupDownloadsList();
         setupWebView();
@@ -66,6 +87,16 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         webView.loadUrl(SITE_URL);
     }
 
+    private void requestNotifPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
+            }
+        }
+    }
+
     private void setupDownloadsList() {
         RecyclerView rvDownloads = findViewById(R.id.rvDownloads);
         rvDownloads.setLayoutManager(new LinearLayoutManager(this));
@@ -74,15 +105,44 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             public void onPlay(DownloadItem item) {
                 Intent intent = new Intent(MainActivity.this, PlayerActivity.class);
                 intent.putExtra(PlayerActivity.EXTRA_URL, item.filePath);
-                intent.putExtra(PlayerActivity.EXTRA_TITLE, item.title);
+                intent.putExtra(PlayerActivity.EXTRA_TITLE, item.getDisplayTitle());
                 intent.putExtra(PlayerActivity.EXTRA_IS_OFFLINE, true);
+                intent.putExtra(PlayerActivity.EXTRA_ITEM_ID, item.id);
                 startActivity(intent);
             }
 
             @Override
-            public void onDelete(DownloadItem item) {
+            public void onPause(DownloadItem item) {
+                repo.pauseItem(item);
+            }
+
+            @Override
+            public void onResume(DownloadItem item) {
+                repo.resumeItem(item);
+            }
+
+            @Override
+            public void onDeleteItem(DownloadItem item) {
                 repo.deleteItem(item);
                 Toast.makeText(MainActivity.this, "Deleted", Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onOpenSeries(DownloadRepository.DisplayRow seriesRow) {
+                currentSeriesId = seriesRow.seriesId;
+                currentSeriesTitle = seriesRow.seriesTitle;
+                refreshDownloadsUI();
+            }
+
+            @Override
+            public void onResumeSeries(DownloadRepository.DisplayRow seriesRow) {
+                repo.resumeSeries(seriesRow.seriesId);
+            }
+
+            @Override
+            public void onDeleteSeries(DownloadRepository.DisplayRow seriesRow) {
+                repo.deleteSeries(seriesRow.seriesId);
+                Toast.makeText(MainActivity.this, "Series deleted", Toast.LENGTH_SHORT).show();
             }
         });
         rvDownloads.setAdapter(adapter);
@@ -136,9 +196,29 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         });
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
-            String title = webView.getTitle();
-            repo.startDownload(url, title, "", "");
-            Toast.makeText(this, "Downloading to Offline Downloads tab...", Toast.LENGTH_SHORT).show();
+            String js = "(function(){var t='';var p='';" +
+                    "var h=document.querySelector('h1,.movie-title');if(h)t=h.textContent.trim();" +
+                    "if(!t){var mt=document.querySelector('meta[property=\"og:title\"]');if(mt)t=mt.content;}" +
+                    "if(!t)t=document.title;" +
+                    "var mi=document.querySelector('meta[property=\"og:image\"]');if(mi)p=mi.content;" +
+                    "if(!p){var im=document.querySelector('.poster img,.movie-poster img,img');if(im)p=im.src;}" +
+                    "return JSON.stringify({t:t,p:p});})();";
+
+            webView.evaluateJavascript(js, value -> {
+                String title = webView.getTitle();
+                String poster = "";
+                try {
+                    if (value != null && value.startsWith("\"")) {
+                        String unescaped = new JSONObject("{\"v\":" + value + "}").getString("v");
+                        JSONObject info = new JSONObject(unescaped);
+                        if (!info.optString("t").isEmpty()) title = info.optString("t");
+                        poster = info.optString("p", "");
+                    }
+                } catch (Exception ignored) {
+                }
+                repo.enqueueSingle(url, title, poster, "");
+                Toast.makeText(this, "Downloading: " + title, Toast.LENGTH_SHORT).show();
+            });
         });
     }
 
@@ -163,7 +243,13 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             @Override
             public void handleOnBackPressed() {
                 if (downloadsContainer.getVisibility() == View.VISIBLE) {
-                    bottomNav.setSelectedItemId(R.id.nav_home);
+                    if (currentSeriesId != null) {
+                        currentSeriesId = null;
+                        currentSeriesTitle = "";
+                        refreshDownloadsUI();
+                    } else {
+                        bottomNav.setSelectedItemId(R.id.nav_home);
+                    }
                 } else if (webView.canGoBack()) {
                     webView.goBack();
                 } else {
@@ -174,10 +260,27 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     }
 
     private void refreshDownloadsUI() {
-        List<DownloadItem> list = repo.getItems();
-        adapter.submitList(list);
-        tvStorageInfo.setText(list.size() + " files");
-        tvEmptyDownloads.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+        if (currentSeriesId != null) {
+            List<DownloadItem> eps = repo.getEpisodesForSeries(currentSeriesId);
+            if (eps.isEmpty()) {
+                currentSeriesId = null;
+                currentSeriesTitle = "";
+            } else {
+                btnSeriesBack.setVisibility(View.VISIBLE);
+                tvDownloadsHeader.setText(currentSeriesTitle);
+                adapter.submitEpisodes(eps);
+                tvStorageInfo.setText(eps.size() + " episodes");
+                tvEmptyDownloads.setVisibility(View.GONE);
+                return;
+            }
+        }
+
+        btnSeriesBack.setVisibility(View.GONE);
+        tvDownloadsHeader.setText("Downloads");
+        List<DownloadRepository.DisplayRow> rows = repo.getMainDisplayRows();
+        adapter.submitMainRows(rows);
+        tvStorageInfo.setText(rows.size() + " items");
+        tvEmptyDownloads.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -198,6 +301,11 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         }
 
         @JavascriptInterface
+        public String getAppVersion() {
+            return "2.0";
+        }
+
+        @JavascriptInterface
         public void playVideo(String url, String title, String posterUrl, String slug) {
             runOnUiThread(() -> {
                 Intent intent = new Intent(MainActivity.this, PlayerActivity.class);
@@ -211,8 +319,25 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         @JavascriptInterface
         public void downloadVideo(String url, String title, String posterUrl, String slug) {
             runOnUiThread(() -> {
-                repo.startDownload(url, title, posterUrl, slug);
+                repo.enqueueSingle(url, title, posterUrl, slug);
                 Toast.makeText(MainActivity.this, "Added to Downloads: " + title, Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        @JavascriptInterface
+        public void downloadEpisode(String url, String title, String posterUrl, String slug,
+                                    String seriesId, String seriesTitle, int season, int episode) {
+            runOnUiThread(() -> {
+                repo.enqueueEpisode(url, title, posterUrl, slug, seriesId, seriesTitle, season, episode);
+                Toast.makeText(MainActivity.this, "Queued: " + seriesTitle + " S" + season + "E" + episode, Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        @JavascriptInterface
+        public void downloadBatch(String jsonArrayStr) {
+            runOnUiThread(() -> {
+                repo.enqueueBatch(jsonArrayStr);
+                Toast.makeText(MainActivity.this, "Episodes added to Download Queue!", Toast.LENGTH_SHORT).show();
             });
         }
 
