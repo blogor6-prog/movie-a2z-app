@@ -34,6 +34,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
@@ -59,6 +60,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private static final String PREF_PATCHES = "ma2z_app_patches_cache";
 
     private WebView webView;
+    private SwipeRefreshLayout swipeRefresh;
     private ProgressBar webProgressBar;
     private View webContainer;
     private View downloadsContainer;
@@ -94,6 +96,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         webContainer = findViewById(R.id.webContainer);
         downloadsContainer = findViewById(R.id.downloadsContainer);
+        swipeRefresh = findViewById(R.id.swipeRefresh);
         webView = findViewById(R.id.webView);
         webProgressBar = findViewById(R.id.webProgressBar);
         tvEmptyDownloads = findViewById(R.id.tvEmptyDownloads);
@@ -110,6 +113,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             refreshDownloadsUI();
         });
 
+        setupSwipeRefresh();
         setupDownloadsList();
         setupWebView();
         setupNavigation();
@@ -119,6 +123,17 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         refreshDownloadsUI();
         webView.loadUrl(currentSiteUrl);
         fetchRemoteAppPatches();
+    }
+
+    private void setupSwipeRefresh() {
+        swipeRefresh.setColorSchemeColors(0xFFE50914);
+        swipeRefresh.setProgressBackgroundColorSchemeColor(0xFF181820);
+        swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView.canScrollVertically(-1));
+        swipeRefresh.setOnRefreshListener(() -> {
+            fetchRemoteAppPatches();
+            webView.reload();
+            swipeRefresh.postDelayed(() -> swipeRefresh.setRefreshing(false), 1000);
+        });
     }
 
     private void fetchRemoteAppPatches() {
@@ -203,8 +218,15 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
     private void injectClickTracker() {
         String tracker = "(function(){if(window.__ma2zClickTrack)return;window.__ma2zClickTrack=true;" +
-                "document.addEventListener('click',function(e){window.__ma2zLastClickEl=e.target;window.__ma2zLastClickTs=Date.now();},true);" +
-                "})();";
+                "document.addEventListener('click',function(e){" +
+                "window.__ma2zLastClickEl=e.target;window.__ma2zLastClickTs=Date.now();" +
+                "var card=e.target&&e.target.closest?e.target.closest('[data-slug],[data-watch],.movie-card,.card,a[href*=\"watch\"]'):null;" +
+                "if(card&&!card.closest('.hero,#hero,[class*=\"hero\"]')){" +
+                "var im=card.querySelector('img');var tt=card.querySelector('h1,h2,h3,h4,.title,.name,.card-title');" +
+                "var ct=(card.getAttribute('data-title')||(tt?tt.textContent:'')||(im?im.alt:'')||'').trim();" +
+                "var cp=im?(im.currentSrc||im.src||''):'';" +
+                "if(ct||cp){window.__ma2zCardMeta={t:ct,p:cp,ts:Date.now()};}" +
+                "}},true);})();";
         webView.evaluateJavascript(tracker, null);
     }
 
@@ -351,43 +373,30 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private void grabPageMetaAndDownload(String url) {
         String js = "(function(){" +
                 "function isVis(el){if(!el)return false;var s=getComputedStyle(el);if(s.display==='none'||s.visibility==='hidden'||s.opacity==='0')return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}" +
+                "function inHero(el){return !!(el&&el.closest&&el.closest('.hero,#hero,[class*=\"hero-banner\"],[class*=\"hero-slide\"]'));}" +
                 "function cleanTitle(s){return (s||'').replace(/\\s*[-|]\\s*MOVIE\\s*A2Z.*/i,'').trim();}" +
-                "var scope=null;" +
-                "var clk=window.__ma2zLastClickEl;" +
-                "if(clk&&window.__ma2zLastClickTs&&(Date.now()-window.__ma2zLastClickTs<15000)){" +
-                "  var p=clk;" +
-                "  while(p&&p!==document.body){if(isVis(p)&&p.querySelector('h1,h2,.movie-title,.watch-title,.detail-title')&&p.getBoundingClientRect().height>250){scope=p;break;}p=p.parentElement;}" +
-                "}" +
-                "if(!scope){" +
-                "  var pt=document.elementFromPoint(window.innerWidth/2,window.innerHeight/3);" +
-                "  var p2=pt;" +
-                "  while(p2&&p2!==document.body){if(isVis(p2)&&p2.querySelector('h1,h2,.movie-title,.watch-title,.detail-title')&&p2.getBoundingClientRect().height>250){scope=p2;break;}p2=p2.parentElement;}" +
-                "}" +
-                "if(!scope)scope=document.body;" +
-                "var t='';var p='';" +
+                "var t='';var p='';var cm=window.__ma2zCardMeta;var scope=null;var clk=window.__ma2zLastClickEl;" +
+                "if(clk&&window.__ma2zLastClickTs&&(Date.now()-window.__ma2zLastClickTs<20000)){" +
+                "var pr=clk;while(pr&&pr!==document.body){if(isVis(pr)&&!inHero(pr)&&pr.getBoundingClientRect().height>240&&pr.querySelector('h1,h2,.movie-title,.watch-title,.detail-title')){scope=pr;break;}pr=pr.parentElement;}}" +
+                "if(!scope){var pt=document.elementFromPoint(window.innerWidth/2,window.innerHeight/3);var p2=pt;while(p2&&p2!==document.body){if(isVis(p2)&&!inHero(p2)&&p2.getBoundingClientRect().height>240&&p2.querySelector('h1,h2,.movie-title,.watch-title,.detail-title')){scope=p2;break;}p2=p2.parentElement;}}" +
+                "if(scope){" +
                 "var hs=scope.querySelectorAll('h1,.watch-title,.detail-title,.movie-title,[data-movie-title],h2');" +
-                "for(var i=hs.length-1;i>=0;i--){if(isVis(hs[i])){var txt=cleanTitle(hs[i].getAttribute('data-movie-title')||hs[i].textContent||'');if(txt&&txt.toLowerCase().indexOf('movie a2z')===-1&&txt.toLowerCase().indexOf('episodes')===-1&&txt.toLowerCase().indexOf('audio')===-1&&txt.length<100){t=txt;break;}}}" +
+                "for(var i=hs.length-1;i>=0;i--){if(isVis(hs[i])&&!inHero(hs[i])){var txt=cleanTitle(hs[i].getAttribute('data-movie-title')||hs[i].textContent||'');if(txt&&txt.toLowerCase().indexOf('movie a2z')===-1&&txt.toLowerCase().indexOf('episodes')===-1&&txt.toLowerCase().indexOf('audio')===-1&&txt.length<100){t=txt;break;}}}" +
+                "var imgs=scope.querySelectorAll('img');for(var j=imgs.length-1;j>=0;j--){if(isVis(imgs[j])&&!inHero(imgs[j])){var r=imgs[j].getBoundingClientRect();var src=imgs[j].currentSrc||imgs[j].src||'';if(src&&r.width>=45&&r.height>=55&&src.toLowerCase().indexOf('logo')===-1&&src.indexOf('data:')!==0){p=src;break;}}}}" +
+                "if(!t&&cm&&cm.t)t=cleanTitle(cm.t);" +
                 "if(!t){try{var slug=new URLSearchParams(location.search).get('watch')||'';if(slug)t=slug.replace(/[-_]+/g,' ').replace(/\\b\\w/g,function(c){return c.toUpperCase();});}catch(e){}}" +
                 "if(!t)t=cleanTitle(document.title)||'MOVIE A2Z';" +
-                "var imgs=scope.querySelectorAll('img');" +
-                "for(var j=imgs.length-1;j>=0;j--){if(isVis(imgs[j])){var r=imgs[j].getBoundingClientRect();var src=imgs[j].currentSrc||imgs[j].src||'';if(src&&r.width>=55&&r.height>=70&&src.toLowerCase().indexOf('logo')===-1&&src.indexOf('data:')!==0){p=src;break;}}}" +
-                "if(!p){var bgs=scope.querySelectorAll('[style*=\"background\"]');for(var k=0;k<bgs.length;k++){if(isVis(bgs[k])){var bg=getComputedStyle(bgs[k]).backgroundImage||'';var m=bg.match(/url\\([\"']?([^\"')]+)[\"']?\\)/i);if(m&&m[1]){p=m[1];break;}}}}" +
-                "var season=1,episode=0;" +
+                "if(!p&&cm&&cm.p)p=cm.p;" +
+                "if(!p){var bgs=(scope||document).querySelectorAll('[style*=\"background\"],.backdrop,.poster');for(var k=bgs.length-1;k>=0;k--){if(isVis(bgs[k])&&!inHero(bgs[k])){var bg=getComputedStyle(bgs[k]).backgroundImage||'';var m=bg.match(/url\\([\"']?([^\"')]+)[\"']?\\)/i);if(m&&m[1]){p=m[1];break;}}}}" +
+                "var season=1,episode=0,sc=scope||document;" +
                 "var clkTxt=(clk&&clk.closest)?(function(){var c=clk.closest('[data-episode],[data-ep],.ep-card,.episode-card,.ep-item');return c?(c.textContent||''):'';})():'';" +
-                "var dropEl=scope.querySelector('select,.season-select,[class*=\"season\"]');" +
-                "var dropTxt=dropEl?(dropEl.value||dropEl.textContent||''):'';" +
-                "var epEl=scope.querySelector('.ep-btn.active,.episode-btn.active,[data-episode].active,.active[data-ep]');" +
-                "var epTxt=clkTxt||(epEl?(epEl.textContent||''):'');" +
+                "var dropEl=sc.querySelector('select,.season-select,[class*=\"season\"]');var dropTxt=dropEl?(dropEl.value||dropEl.textContent||''):'';" +
+                "var epEl=sc.querySelector('.ep-btn.active,.episode-btn.active,[data-episode].active,.active[data-ep]');var epTxt=clkTxt||(epEl?(epEl.textContent||''):'');" +
                 "var ms=(epTxt+' '+dropTxt).match(/(?:S|Season)\\s*0*(\\d+)/i)||t.match(/\\bS0*(\\d+)\\b/i);" +
                 "var me=epTxt.match(/(?:E|Ep|Episode)\\s*0*(\\d+)/i);" +
-                "if(ms)season=parseInt(ms[1],10)||1;" +
-                "if(me)episode=parseInt(me[1],10)||0;" +
-                "if(!episode&&clk&&clk.getAttribute){var de=clk.getAttribute('data-episode')||clk.getAttribute('data-ep');if(de)episode=parseInt(de,10)||0;}" +
-                "var baseTitle=t.replace(/\\s+S0*\\d+\\b/i,'').trim()||t;" +
-                "var seriesId='';" +
-                "if(episode>0){seriesId=baseTitle.toLowerCase().replace(/[^a-z0-9]/g,'');}" +
-                "return JSON.stringify({t:t,p:p,sid:seriesId,st:baseTitle,s:season,e:episode});" +
-                "})();";
+                "if(ms)season=parseInt(ms[1],10)||1;if(me)episode=parseInt(me[1],10)||0;" +
+                "var baseTitle=t.replace(/\\s+S0*\\d+\\b/i,'').trim()||t;var seriesId=episode>0?baseTitle.toLowerCase().replace(/[^a-z0-9]/g,''):'';" +
+                "return JSON.stringify({t:t,p:p,sid:seriesId,st:baseTitle,s:season,e:episode});})();";
 
         webView.evaluateJavascript(js, value -> {
             String title = webView.getTitle();
@@ -457,6 +466,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (swipeRefresh.isRefreshing()) swipeRefresh.setRefreshing(false);
                 injectCachedAppPatches();
             }
 
@@ -625,7 +635,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "2.2";
+            return "2.3";
         }
 
         @JavascriptInterface
