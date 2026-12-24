@@ -12,7 +12,6 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- Home WebView Section -->
         <FrameLayout
             android:id="@+id/webContainer"
             android:layout_width="match_parent"
@@ -34,7 +33,6 @@
                 android:visibility="gone" />
         </FrameLayout>
 
-        <!-- Offline Downloads Tab Section -->
         <LinearLayout
             android:id="@+id/downloadsContainer"
             android:layout_width="match_parent"
@@ -49,12 +47,25 @@
                 android:background="#121218"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:padding="16dp">
+                android:padding="14dp">
+
+                <ImageButton
+                    android:id="@+id/btnSeriesBack"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:src="@drawable/ic_back"
+                    android:visibility="gone"
+                    app:tint="#FFFFFF" />
 
                 <TextView
+                    android:id="@+id/tvDownloadsHeader"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="Downloads"
                     android:textColor="#FFFFFF"
                     android:textSize="18sp"
@@ -64,7 +75,7 @@
                     android:id="@+id/tvStorageInfo"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="0 files"
+                    android:text="0 items"
                     android:textColor="#AAAAAA"
                     android:textSize="12sp" />
             </LinearLayout>
