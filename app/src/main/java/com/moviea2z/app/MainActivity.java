@@ -11,6 +11,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.View;
 import android.webkit.CookieManager;
@@ -47,6 +49,8 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.OkHttpClient;
@@ -58,6 +62,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private static final String DEFAULT_SITE_URL = "https://moviea2z.infinityfreeapp.com/";
     private static final String APP_PATCHES_URL = "https://ss-viral-zone-default-rtdb.firebaseio.com/ma2z_app_patches.json";
     private static final String PREF_PATCHES = "ma2z_app_patches_cache";
+    private static final long AUTO_SYNC_MS = 3000L;
 
     private WebView webView;
     private SwipeRefreshLayout swipeRefresh;
@@ -80,6 +85,22 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private String currentSiteUrl = DEFAULT_SITE_URL;
     private boolean noticeShown = false;
 
+    private final ExecutorService netExecutor = Executors.newSingleThreadExecutor();
+    private final OkHttpClient syncClient = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build();
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private volatile String lastPatchesRaw = "";
+
+    private final Runnable autoSyncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            fetchRemoteAppPatches(false);
+            syncHandler.postDelayed(this, AUTO_SYNC_MS);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         setupCrashCatcher();
@@ -93,6 +114,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
         currentSiteUrl = sp.getString("site_url", DEFAULT_SITE_URL);
         if (currentSiteUrl.isEmpty()) currentSiteUrl = DEFAULT_SITE_URL;
+        lastPatchesRaw = sp.getString("raw_json", "");
 
         webContainer = findViewById(R.id.webContainer);
         downloadsContainer = findViewById(R.id.downloadsContainer);
@@ -122,7 +144,20 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         repo.addListener(this);
         refreshDownloadsUI();
         webView.loadUrl(currentSiteUrl);
-        fetchRemoteAppPatches();
+        fetchRemoteAppPatches(true);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        syncHandler.removeCallbacks(autoSyncRunnable);
+        syncHandler.postDelayed(autoSyncRunnable, AUTO_SYNC_MS);
+    }
+
+    @Override
+    protected void onPause() {
+        syncHandler.removeCallbacks(autoSyncRunnable);
+        super.onPause();
     }
 
     private void setupSwipeRefresh() {
@@ -130,27 +165,27 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         swipeRefresh.setProgressBackgroundColorSchemeColor(0xFF181820);
         swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView.canScrollVertically(-1));
         swipeRefresh.setOnRefreshListener(() -> {
-            fetchRemoteAppPatches();
+            fetchRemoteAppPatches(true);
             webView.reload();
-            swipeRefresh.postDelayed(() -> swipeRefresh.setRefreshing(false), 1000);
+            swipeRefresh.postDelayed(() -> {
+                if (swipeRefresh.isRefreshing()) swipeRefresh.setRefreshing(false);
+            }, 450);
         });
     }
 
-    private void fetchRemoteAppPatches() {
-        new Thread(() -> {
+    private void fetchRemoteAppPatches(boolean forceApply) {
+        netExecutor.execute(() -> {
             try {
-                OkHttpClient client = new OkHttpClient.Builder()
-                        .connectTimeout(15, TimeUnit.SECONDS)
-                        .readTimeout(15, TimeUnit.SECONDS)
-                        .build();
                 Request req = new Request.Builder()
                         .url(APP_PATCHES_URL + "?t=" + System.currentTimeMillis())
                         .build();
-                try (Response res = client.newCall(req).execute()) {
+                try (Response res = syncClient.newCall(req).execute()) {
                     if (!res.isSuccessful() || res.body() == null) return;
                     String body = res.body().string();
                     if (body == null || body.equals("null") || body.trim().isEmpty()) return;
+                    if (!forceApply && body.equals(lastPatchesRaw)) return;
 
+                    lastPatchesRaw = body;
                     JSONObject root = new JSONObject(body);
                     SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
                     sp.edit().putString("raw_json", body).apply();
@@ -172,7 +207,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 }
             } catch (Throwable ignored) {
             }
-        }).start();
+        });
     }
 
     private void handleRemoteConfig(JSONObject cfg) {
@@ -225,16 +260,18 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 "while(el&&el!==document.body){" +
                 "  if(el.closest&&el.closest('[class*=\"episode\"],[id*=\"episode\"],[class*=\"ep-\"],[class*=\"hero\"],#hero')){el=el.parentElement;continue;}" +
                 "  var r=el.getBoundingClientRect();" +
-                "  if(r.width>55&&r.width<320&&r.height>80&&r.height<520){" +
+                "  if(r.width>50&&r.width<350&&r.height>70&&r.height<540){" +
                 "    var im=el.querySelector('img');" +
                 "    if(im&&!im.classList.contains('w-20')){" +
                 "      var src=im.currentSrc||im.src||'';" +
                 "      if(src&&src.indexOf('data:')!==0&&src.toLowerCase().indexOf('logo')===-1){" +
-                "        var tt=el.querySelector('h1,h2,h3,h4,p,span,.title,.name');" +
-                "        var ct=(el.getAttribute('data-title')||(tt?tt.textContent:'')||im.alt||'').trim();" +
-                "        if(ct.toLowerCase()!=='loading...'){" +
-                "          window.__ma2zCardMeta={t:ct,p:src,ts:Date.now()};break;" +
+                "        var ct=(el.getAttribute('data-title')||im.alt||'').trim();" +
+                "        if(!ct||ct.toLowerCase().indexOf('loading')!==-1){" +
+                "          var ns=el.querySelectorAll('h1,h2,h3,h4,p,.title,.name,span,div');" +
+                "          for(var i=0;i<ns.length;i++){var tx=(ns[i].textContent||'').trim();var lw=tx.toLowerCase();" +
+                "            if(tx.length>=2&&tx.length<70&&lw.indexOf('loading')===-1&&!/^(hd|4k|dub|sub|new|cam)$/i.test(lw)){ct=tx;break;}}" +
                 "        }" +
+                "        window.__ma2zCardMeta={t:(ct&&ct.toLowerCase().indexOf('loading')===-1)?ct:'',p:src,ts:Date.now()};break;" +
                 "      }" +
                 "    }" +
                 "  }" +
@@ -282,9 +319,10 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         String code = patch.optString("code", "");
         String id = patch.optString("id", "patch_" + Math.abs(code.hashCode())).replaceAll("[^a-zA-Z0-9_]", "_");
         if (!enabled || code.trim().isEmpty()) return;
+        int verHash = Math.abs(code.hashCode());
 
-        sb.append("try{if(!window.__ma2z_p_").append(id).append("){")
-          .append("window.__ma2z_p_").append(id).append("=true;\n")
+        sb.append("try{if(!window.__ma2z_p_").append(id).append("_").append(verHash).append("){")
+          .append("window.__ma2z_p_").append(id).append("_").append(verHash).append("=true;\n")
           .append(code)
           .append("\n}}catch(e){console.log('PatchErr',e);}\n");
     }
@@ -384,20 +422,50 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 || u.contains("/play") || u.contains("proxy.php") || u.contains("download=");
     }
 
+    private String titleFromPageUrl(String pageUrl) {
+        try {
+            if (pageUrl == null) return "";
+            String slug = Uri.parse(pageUrl).getQueryParameter("watch");
+            if (slug == null || slug.trim().isEmpty()) return "";
+            slug = slug.replaceAll("-[A-Za-z0-9]{8,14}$", "");
+            slug = slug.replaceAll("[-_]+", " ").trim();
+            String[] words = slug.split("\\s+");
+            StringBuilder sb = new StringBuilder();
+            for (String w : words) {
+                if (!w.isEmpty()) {
+                    sb.append(Character.toUpperCase(w.charAt(0)))
+                      .append(w.substring(1).toLowerCase())
+                      .append(" ");
+                }
+            }
+            return sb.toString().trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private boolean isBadJavaTitle(String s) {
+        if (s == null) return true;
+        String low = s.trim().toLowerCase();
+        return low.isEmpty() || low.contains("loading") || low.contains("movie a2z");
+    }
+
     private void grabPageMetaAndDownload(String url) {
+        final String currentPageUrl = webView.getUrl();
         String safeUrl = url.replace("\\", "\\\\").replace("'", "\\'");
         String js = "(function(){" +
-                "if(typeof window.__ma2zGetMeta==='function'){try{var custom=window.__ma2zGetMeta('" + safeUrl + "');if(custom&&custom.t)return JSON.stringify(custom);}catch(e){}}" +
-                "function cleanTitle(s){return (s||'').replace(/\\s*[-|]\\s*MOVIE\\s*A2Z.*/i,'').trim();}" +
+                "if(typeof window.__ma2zGetMeta==='function'){try{var custom=window.__ma2zGetMeta('" + safeUrl + "');if(custom&&custom.t&&custom.t.toLowerCase().indexOf('loading')===-1)return JSON.stringify(custom);}catch(e){}}" +
+                "function cleanTitle(s){return (s||'').replace(/\\s*[-|]\\s*MOVIE\\s*A2Z.*/i,'').replace(/\\s+/g,' ').trim();}" +
+                "function bad(s){if(!s)return true;var l=s.toLowerCase().trim();return !l||l.indexOf('loading')!==-1||l.indexOf('movie a2z')!==-1;}" +
                 "function titleFromSlug(sl){if(!sl)return '';return sl.replace(/-[A-Za-z0-9]{8,14}$/,'').replace(/[-_]+/g,' ').replace(/\\b\\w/g,function(c){return c.toUpperCase();}).trim();}" +
                 "var dv=document.getElementById('detail-view');" +
                 "var cm=window.__ma2zCardMeta;" +
                 "var slug='';try{slug=new URLSearchParams(location.search).get('watch')||'';}catch(e){}" +
                 "var t='';" +
-                "if(dv){var h1=dv.querySelector('h1');var ht=h1?cleanTitle(h1.textContent||''):'';if(ht&&ht.toLowerCase()!=='loading...'&&ht.toLowerCase()!=='movie a2z')t=ht;}" +
-                "if(!t&&cm&&cm.t)t=cleanTitle(cm.t);" +
-                "if(!t&&slug)t=titleFromSlug(slug);" +
-                "if(!t)t='MOVIE A2Z';" +
+                "if(dv){var h1=dv.querySelector('h1');var ht=h1?cleanTitle(h1.textContent||''):'';if(!bad(ht))t=ht;}" +
+                "if(bad(t)&&cm&&!bad(cm.t))t=cleanTitle(cm.t);" +
+                "if(bad(t)&&slug)t=titleFromSlug(slug);" +
+                "if(bad(t))t='';" +
                 "var p=(cm&&cm.p)?cm.p:'';" +
                 "if(!p&&dv){var cov=dv.querySelector('img.object-cover,img.w-full');if(cov&&!cov.classList.contains('w-20'))p=cov.currentSrc||cov.src||'';}" +
                 "var clk=window.__ma2zLastClickEl;" +
@@ -418,7 +486,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 "})();";
 
         webView.evaluateJavascript(js, value -> {
-            String title = webView.getTitle();
+            String title = "";
             String poster = "";
             String seriesId = "";
             String seriesTitle = "";
@@ -429,15 +497,26 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 if (value != null && value.startsWith("\"")) {
                     String unescaped = new JSONObject("{\"v\":" + value + "}").getString("v");
                     JSONObject info = new JSONObject(unescaped);
-                    if (!info.optString("t").isEmpty()) title = info.optString("t");
+                    title = info.optString("t", "");
                     poster = info.optString("p", "");
                     seriesId = info.optString("sid", "");
-                    seriesTitle = info.optString("st", title);
+                    seriesTitle = info.optString("st", "");
                     season = info.optInt("s", 1);
                     episode = info.optInt("e", 0);
                 }
             } catch (Exception ignored) {
             }
+
+            if (isBadJavaTitle(title)) {
+                String fromUrl = titleFromPageUrl(currentPageUrl);
+                if (!fromUrl.isEmpty()) {
+                    title = fromUrl;
+                } else {
+                    String wt = webView.getTitle();
+                    title = isBadJavaTitle(wt) ? "MOVIE A2Z Video" : wt;
+                }
+            }
+            if (isBadJavaTitle(seriesTitle)) seriesTitle = title;
 
             if (episode > 0 && !seriesId.isEmpty()) {
                 repo.enqueueEpisode(url, "Episode " + episode, poster, "", seriesId, seriesTitle, season, episode);
@@ -486,6 +565,12 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (swipeRefresh.isRefreshing()) swipeRefresh.setRefreshing(false);
+                injectCachedAppPatches();
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
                 injectCachedAppPatches();
             }
 
@@ -642,6 +727,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
     @Override
     protected void onDestroy() {
+        syncHandler.removeCallbacksAndMessages(null);
+        netExecutor.shutdownNow();
         repo.removeListener(this);
         super.onDestroy();
     }
@@ -654,7 +741,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "2.6";
+            return "2.8";
         }
 
         @JavascriptInterface
@@ -700,7 +787,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         @JavascriptInterface
         public void refreshAppPatches() {
-            fetchRemoteAppPatches();
+            fetchRemoteAppPatches(true);
         }
     }
 }
