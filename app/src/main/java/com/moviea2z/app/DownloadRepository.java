@@ -1,32 +1,44 @@
 package com.moviea2z.app;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.webkit.CookieManager;
+
+import androidx.core.content.ContextCompat;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
+import java.util.Map;
 
 public class DownloadRepository {
 
     public interface Listener {
         void onDownloadsUpdated();
+    }
+
+    public static class DisplayRow {
+        public static final int TYPE_SINGLE = 0;
+        public static final int TYPE_SERIES = 1;
+
+        public int type;
+        public DownloadItem singleItem;
+        public String seriesId;
+        public String seriesTitle;
+        public String posterUrl;
+        public List<DownloadItem> episodes = new ArrayList<>();
+        public int completedCount;
+        public int activeCount;
+        public long downloadedBytes;
+        public long totalBytes;
     }
 
     private static final String PREFS_NAME = "ma2z_downloads_prefs";
@@ -37,19 +49,11 @@ public class DownloadRepository {
     private final SharedPreferences prefs;
     private final List<DownloadItem> items = new ArrayList<>();
     private final List<Listener> listeners = new ArrayList<>();
-    private final ExecutorService executor = Executors.newFixedThreadPool(2);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final OkHttpClient client;
 
     private DownloadRepository(Context context) {
         this.appContext = context.getApplicationContext();
         this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        this.client = new OkHttpClient.Builder()
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .build();
         loadItems();
     }
 
@@ -65,16 +69,14 @@ public class DownloadRepository {
     }
 
     public void addListener(Listener listener) {
-        if (!listeners.contains(listener)) {
-            listeners.add(listener);
-        }
+        if (!listeners.contains(listener)) listeners.add(listener);
     }
 
     public void removeListener(Listener listener) {
         listeners.remove(listener);
     }
 
-    private void notifyListeners() {
+    public void notifyListeners() {
         mainHandler.post(() -> {
             for (Listener l : new ArrayList<>(listeners)) {
                 l.onDownloadsUpdated();
@@ -89,8 +91,9 @@ public class DownloadRepository {
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
                 DownloadItem item = DownloadItem.fromJson(arr.getJSONObject(i));
-                if (DownloadItem.STATUS_DOWNLOADING.equals(item.status)) {
-                    item.status = DownloadItem.STATUS_FAILED;
+                if (DownloadItem.STATUS_DOWNLOADING.equals(item.status) ||
+                        DownloadItem.STATUS_QUEUED.equals(item.status)) {
+                    item.status = DownloadItem.STATUS_PAUSED;
                 }
                 items.add(item);
             }
@@ -98,7 +101,7 @@ public class DownloadRepository {
         }
     }
 
-    private synchronized void saveItems() {
+    public synchronized void saveItems() {
         JSONArray arr = new JSONArray();
         for (DownloadItem item : items) {
             try {
@@ -109,9 +112,7 @@ public class DownloadRepository {
         prefs.edit().putString(KEY_ITEMS, arr.toString()).apply();
     }
 
-    public void startDownload(String url, String title, String posterUrl, String slug) {
-        if (url == null || url.trim().isEmpty()) return;
-
+    private File createTargetFile(String title) {
         String cleanTitle = (title == null || title.trim().isEmpty()) ? "Movie_" + System.currentTimeMillis() : title.trim();
         String safeName = cleanTitle.replaceAll("[^a-zA-Z0-9._-]", "_");
         if (safeName.length() > 40) safeName = safeName.substring(0, 40);
@@ -120,101 +121,255 @@ public class DownloadRepository {
         if (dir == null) dir = appContext.getFilesDir();
         if (!dir.exists()) dir.mkdirs();
 
-        String fileName = safeName + "_" + System.currentTimeMillis() + ".mp4";
-        File outFile = new File(dir, fileName);
+        return new File(dir, safeName + "_" + System.currentTimeMillis() + ".mp4");
+    }
 
-        String id = String.valueOf(System.currentTimeMillis());
-        DownloadItem item = new DownloadItem(id, cleanTitle, url, posterUrl, slug, outFile.getAbsolutePath());
+    public void enqueueSingle(String url, String title, String posterUrl, String slug) {
+        enqueueEpisode(url, title, posterUrl, slug, "", "", 1, 0);
+    }
+
+    public void enqueueEpisode(String url, String title, String posterUrl, String slug,
+                               String seriesId, String seriesTitle, int season, int episode) {
+        if (url == null || url.trim().isEmpty()) return;
 
         synchronized (this) {
-            items.add(0, item);
+            for (DownloadItem existing : items) {
+                if (url.equals(existing.url)) {
+                    if (DownloadItem.STATUS_FAILED.equals(existing.status) ||
+                            DownloadItem.STATUS_PAUSED.equals(existing.status)) {
+                        existing.status = DownloadItem.STATUS_QUEUED;
+                        saveItems();
+                        notifyListeners();
+                        startService();
+                    }
+                    return;
+                }
+            }
+
+            String cleanTitle = (title == null || title.trim().isEmpty())
+                    ? "Video_" + System.currentTimeMillis()
+                    : title.trim();
+            File outFile = createTargetFile(cleanTitle);
+            String id = System.currentTimeMillis() + "_" + (int) (Math.random() * 1000);
+
+            DownloadItem item = new DownloadItem(id, cleanTitle, url, posterUrl, slug,
+                    outFile.getAbsolutePath(), seriesId, seriesTitle, season, episode);
+
+            if (seriesId != null && !seriesId.trim().isEmpty()) {
+                items.add(item); // Keep episodes in sequential order 1 -> 10
+            } else {
+                items.add(0, item); // New movies at top
+            }
             saveItems();
         }
         notifyListeners();
+        startService();
+    }
 
-        String cookies = "";
+    public void enqueueBatch(String jsonArrayStr) {
+        if (jsonArrayStr == null || jsonArrayStr.trim().isEmpty()) return;
         try {
-            cookies = CookieManager.getInstance().getCookie(url);
+            JSONArray arr = new JSONArray(jsonArrayStr);
+            synchronized (this) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    String url = o.optString("url", "");
+                    if (url.isEmpty()) continue;
+
+                    boolean exists = false;
+                    for (DownloadItem ex : items) {
+                        if (url.equals(ex.url)) {
+                            exists = true;
+                            if (DownloadItem.STATUS_FAILED.equals(ex.status) ||
+                                    DownloadItem.STATUS_PAUSED.equals(ex.status)) {
+                                ex.status = DownloadItem.STATUS_QUEUED;
+                            }
+                            break;
+                        }
+                    }
+                    if (exists) continue;
+
+                    String title = o.optString("title", "Episode " + (i + 1));
+                    String poster = o.optString("posterUrl", "");
+                    String slug = o.optString("slug", "");
+                    String seriesId = o.optString("seriesId", "");
+                    String seriesTitle = o.optString("seriesTitle", "");
+                    int season = o.optInt("season", 1);
+                    int episode = o.optInt("episode", i + 1);
+
+                    File outFile = createTargetFile(seriesTitle + "_S" + season + "E" + episode);
+                    String id = System.currentTimeMillis() + "_" + i;
+                    DownloadItem item = new DownloadItem(id, title, url, poster, slug,
+                            outFile.getAbsolutePath(), seriesId, seriesTitle, season, episode);
+                    items.add(item);
+                }
+                saveItems();
+            }
+            notifyListeners();
+            startService();
         } catch (Exception ignored) {
         }
-        final String finalCookies = cookies;
-
-        executor.execute(() -> runDownload(item, outFile, finalCookies));
     }
 
-    private void runDownload(DownloadItem item, File outFile, String cookies) {
-        Request.Builder reqBuilder = new Request.Builder()
-                .url(item.url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36")
-                .header("Referer", "https://moviea2z.infinityfreeapp.com/");
-
-        if (cookies != null && !cookies.isEmpty()) {
-            reqBuilder.header("Cookie", cookies);
-        }
-
-        try (Response response = client.newCall(reqBuilder.build()).execute()) {
-            if (!response.isSuccessful() || response.body() == null) {
-                markFailed(item);
-                return;
+    public synchronized DownloadItem getNextQueuedItem() {
+        for (DownloadItem item : items) {
+            if (DownloadItem.STATUS_QUEUED.equals(item.status)) {
+                return item;
             }
+        }
+        return null;
+    }
 
-            ResponseBody body = response.body();
-            long total = body.contentLength();
-            item.totalBytes = total;
+    public synchronized DownloadItem findById(String id) {
+        if (id == null) return null;
+        for (DownloadItem item : items) {
+            if (id.equals(item.id)) return item;
+        }
+        return null;
+    }
 
-            try (InputStream is = body.byteStream();
-                 FileOutputStream fos = new FileOutputStream(outFile)) {
+    public void pauseItem(DownloadItem item) {
+        synchronized (this) {
+            if (DownloadItem.STATUS_DOWNLOADING.equals(item.status)) {
+                DownloadService.requestPause(item.id);
+            }
+            item.status = DownloadItem.STATUS_PAUSED;
+            saveItems();
+        }
+        notifyListeners();
+    }
 
-                byte[] buffer = new byte[16 * 1024];
-                int read;
-                long downloaded = 0;
-                long lastUiUpdate = 0;
+    public void resumeItem(DownloadItem item) {
+        synchronized (this) {
+            item.status = DownloadItem.STATUS_QUEUED;
+            saveItems();
+        }
+        notifyListeners();
+        startService();
+    }
 
-                while ((read = is.read(buffer)) != -1) {
-                    fos.write(buffer, 0, read);
-                    downloaded += read;
-                    item.downloadedBytes = downloaded;
+    public void resumeSeries(String seriesId) {
+        boolean anyQueued = false;
+        synchronized (this) {
+            for (DownloadItem item : items) {
+                if (seriesId.equals(item.seriesId) &&
+                        (DownloadItem.STATUS_FAILED.equals(item.status) ||
+                                DownloadItem.STATUS_PAUSED.equals(item.status))) {
+                    item.status = DownloadItem.STATUS_QUEUED;
+                    anyQueued = true;
+                }
+            }
+            if (anyQueued) saveItems();
+        }
+        notifyListeners();
+        if (anyQueued) startService();
+    }
 
-                    if (total > 0) {
-                        item.progress = (int) ((downloaded * 100L) / total);
+    public void deleteItem(DownloadItem item) {
+        synchronized (this) {
+            if (DownloadItem.STATUS_DOWNLOADING.equals(item.status)) {
+                DownloadService.requestPause(item.id);
+            }
+            if (item.filePath != null) {
+                File f = new File(item.filePath);
+                if (f.exists()) f.delete();
+            }
+            items.remove(item);
+            saveItems();
+        }
+        notifyListeners();
+    }
+
+    public void deleteSeries(String seriesId) {
+        synchronized (this) {
+            List<DownloadItem> toRemove = new ArrayList<>();
+            for (DownloadItem item : items) {
+                if (seriesId.equals(item.seriesId)) {
+                    if (DownloadItem.STATUS_DOWNLOADING.equals(item.status)) {
+                        DownloadService.requestPause(item.id);
                     }
+                    if (item.filePath != null) {
+                        File f = new File(item.filePath);
+                        if (f.exists()) f.delete();
+                    }
+                    toRemove.add(item);
+                }
+            }
+            items.removeAll(toRemove);
+            saveItems();
+        }
+        notifyListeners();
+    }
 
-                    long now = System.currentTimeMillis();
-                    if (now - lastUiUpdate > 350) {
-                        lastUiUpdate = now;
-                        notifyListeners();
+    public synchronized List<DisplayRow> getMainDisplayRows() {
+        List<DisplayRow> rows = new ArrayList<>();
+        Map<String, DisplayRow> seriesMap = new LinkedHashMap<>();
+
+        for (DownloadItem item : items) {
+            if (!item.isSeriesEpisode()) {
+                DisplayRow row = new DisplayRow();
+                row.type = DisplayRow.TYPE_SINGLE;
+                row.singleItem = item;
+                rows.add(row);
+            } else {
+                DisplayRow group = seriesMap.get(item.seriesId);
+                if (group == null) {
+                    group = new DisplayRow();
+                    group.type = DisplayRow.TYPE_SERIES;
+                    group.seriesId = item.seriesId;
+                    group.seriesTitle = !item.seriesTitle.isEmpty() ? item.seriesTitle : item.title;
+                    group.posterUrl = item.posterUrl;
+                    seriesMap.put(item.seriesId, group);
+                    rows.add(group);
+                }
+                if ((group.posterUrl == null || group.posterUrl.isEmpty()) && item.posterUrl != null) {
+                    group.posterUrl = item.posterUrl;
+                }
+                group.episodes.add(item);
+                if (DownloadItem.STATUS_COMPLETED.equals(item.status)) group.completedCount++;
+                if (DownloadItem.STATUS_DOWNLOADING.equals(item.status) ||
+                        DownloadItem.STATUS_QUEUED.equals(item.status)) group.activeCount++;
+                group.downloadedBytes += item.downloadedBytes;
+                if (item.totalBytes > 0) group.totalBytes += item.totalBytes;
+            }
+        }
+        return rows;
+    }
+
+    public synchronized List<DownloadItem> getEpisodesForSeries(String seriesId) {
+        List<DownloadItem> eps = new ArrayList<>();
+        for (DownloadItem item : items) {
+            if (seriesId.equals(item.seriesId)) {
+                eps.add(item);
+            }
+        }
+        Collections.sort(eps, (a, b) -> {
+            if (a.season != b.season) return Integer.compare(a.season, b.season);
+            return Integer.compare(a.episode, b.episode);
+        });
+        return eps;
+    }
+
+    public synchronized DownloadItem getNextCompletedEpisode(String currentItemId) {
+        DownloadItem current = findById(currentItemId);
+        if (current == null || !current.isSeriesEpisode()) return null;
+        List<DownloadItem> eps = getEpisodesForSeries(current.seriesId);
+        for (int i = 0; i < eps.size() - 1; i++) {
+            if (eps.get(i).id.equals(current.id)) {
+                for (int j = i + 1; j < eps.size(); j++) {
+                    DownloadItem next = eps.get(j);
+                    if (DownloadItem.STATUS_COMPLETED.equals(next.status) && new File(next.filePath).exists()) {
+                        return next;
                     }
                 }
-                fos.flush();
+                break;
             }
-
-            item.status = DownloadItem.STATUS_COMPLETED;
-            item.progress = 100;
-            if (item.totalBytes <= 0) {
-                item.totalBytes = outFile.length();
-            }
-            saveItems();
-            notifyListeners();
-
-        } catch (Exception e) {
-            if (outFile.exists()) outFile.delete();
-            markFailed(item);
         }
+        return null;
     }
 
-    private void markFailed(DownloadItem item) {
-        item.status = DownloadItem.STATUS_FAILED;
-        saveItems();
-        notifyListeners();
-    }
-
-    public synchronized void deleteItem(DownloadItem item) {
-        if (item.filePath != null) {
-            File f = new File(item.filePath);
-            if (f.exists()) f.delete();
-        }
-        items.remove(item);
-        saveItems();
-        notifyListeners();
+    private void startService() {
+        Intent intent = new Intent(appContext, DownloadService.class);
+        ContextCompat.startForegroundService(appContext, intent);
     }
 }
