@@ -221,16 +221,22 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 "document.addEventListener('click',function(e){" +
                 "window.__ma2zLastClickEl=e.target;window.__ma2zLastClickTs=Date.now();" +
                 "var el=e.target;" +
+                "if(el&&el.closest&&el.closest('#detail-view'))return;" +
                 "while(el&&el!==document.body){" +
                 "  if(el.closest&&el.closest('[class*=\"episode\"],[id*=\"episode\"],[class*=\"ep-\"],[class*=\"hero\"],#hero')){el=el.parentElement;continue;}" +
                 "  var r=el.getBoundingClientRect();" +
-                "  if(r.width>55&&r.width<330&&r.height>80&&r.height<540){" +
+                "  if(r.width>55&&r.width<320&&r.height>80&&r.height<520){" +
                 "    var im=el.querySelector('img');" +
-                "    if(im){var src=im.currentSrc||im.src||'';if(src&&src.indexOf('data:')!==0&&src.toLowerCase().indexOf('logo')===-1){" +
-                "      var tt=el.querySelector('h1,h2,h3,h4,p,span,.title,.name,.card-title');" +
-                "      var ct=(el.getAttribute('data-title')||(tt?tt.textContent:'')||im.alt||'').trim();" +
-                "      window.__ma2zCardMeta={t:ct,p:src,ts:Date.now()};break;" +
-                "    }}" +
+                "    if(im&&!im.classList.contains('w-20')){" +
+                "      var src=im.currentSrc||im.src||'';" +
+                "      if(src&&src.indexOf('data:')!==0&&src.toLowerCase().indexOf('logo')===-1){" +
+                "        var tt=el.querySelector('h1,h2,h3,h4,p,span,.title,.name');" +
+                "        var ct=(el.getAttribute('data-title')||(tt?tt.textContent:'')||im.alt||'').trim();" +
+                "        if(ct.toLowerCase()!=='loading...'){" +
+                "          window.__ma2zCardMeta={t:ct,p:src,ts:Date.now()};break;" +
+                "        }" +
+                "      }" +
+                "    }" +
                 "  }" +
                 "  el=el.parentElement;" +
                 "}" +
@@ -382,30 +388,24 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         String safeUrl = url.replace("\\", "\\\\").replace("'", "\\'");
         String js = "(function(){" +
                 "if(typeof window.__ma2zGetMeta==='function'){try{var custom=window.__ma2zGetMeta('" + safeUrl + "');if(custom&&custom.t)return JSON.stringify(custom);}catch(e){}}" +
-                "function isVis(el){if(!el)return false;var s=getComputedStyle(el);if(s.display==='none'||s.visibility==='hidden'||s.opacity==='0')return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}" +
                 "function cleanTitle(s){return (s||'').replace(/\\s*[-|]\\s*MOVIE\\s*A2Z.*/i,'').trim();}" +
+                "function titleFromSlug(sl){if(!sl)return '';return sl.replace(/-[A-Za-z0-9]{8,14}$/,'').replace(/[-_]+/g,' ').replace(/\\b\\w/g,function(c){return c.toUpperCase();}).trim();}" +
+                "var dv=document.getElementById('detail-view');" +
                 "var cm=window.__ma2zCardMeta;" +
                 "var slug='';try{slug=new URLSearchParams(location.search).get('watch')||'';}catch(e){}" +
-                "var slugTitle=slug?slug.replace(/[-_]+/g,' ').replace(/\\b\\w/g,function(c){return c.toUpperCase();}):'';" +
-                "var docTitle=cleanTitle(document.title);" +
-                "if(docTitle.toLowerCase()==='movie a2z'||docTitle.toLowerCase()==='home')docTitle='';" +
-                "var t=(cm&&cm.t)?cleanTitle(cm.t):'';" +
-                "if(!t)t=docTitle||slugTitle;" +
-                "if(!t){" +
-                "  var h1s=document.querySelectorAll('h1,.watch-title,.detail-title,.movie-title');" +
-                "  for(var i=0;i<h1s.length;i++){if(isVis(h1s[i])){var tx=cleanTitle(h1s[i].textContent||'');if(tx&&tx.toLowerCase().indexOf('movie a2z')===-1){t=tx;break;}}}" +
-                "}" +
+                "var t='';" +
+                "if(dv){var h1=dv.querySelector('h1');var ht=h1?cleanTitle(h1.textContent||''):'';if(ht&&ht.toLowerCase()!=='loading...'&&ht.toLowerCase()!=='movie a2z')t=ht;}" +
+                "if(!t&&cm&&cm.t)t=cleanTitle(cm.t);" +
+                "if(!t&&slug)t=titleFromSlug(slug);" +
                 "if(!t)t='MOVIE A2Z';" +
                 "var p=(cm&&cm.p)?cm.p:'';" +
-                "if(!p){" +
-                "  var imgs=document.querySelectorAll('img');" +
-                "  for(var j=0;j<imgs.length;j++){if(isVis(imgs[j])){var r=imgs[j].getBoundingClientRect();var src=imgs[j].currentSrc||imgs[j].src||'';if(src&&r.width>=45&&r.height>=65&&r.height>=r.width*0.9&&src.toLowerCase().indexOf('logo')===-1&&src.indexOf('data:')!==0){p=src;break;}}}" +
-                "}" +
+                "if(!p&&dv){var cov=dv.querySelector('img.object-cover,img.w-full');if(cov&&!cov.classList.contains('w-20'))p=cov.currentSrc||cov.src||'';}" +
                 "var clk=window.__ma2zLastClickEl;" +
                 "var clkTxt=(clk&&clk.closest)?(function(){var c=clk.closest('[data-episode],[data-ep],.ep-card,.episode-card,.ep-item');return c?(c.textContent||''):'';})():'';" +
-                "var dropEl=document.querySelector('select,.season-select,[class*=\"season\"]');" +
+                "var sc=dv||document;" +
+                "var dropEl=sc.querySelector('select,.season-select,[class*=\"season\"]');" +
                 "var dropTxt=dropEl?(dropEl.value||dropEl.textContent||''):'';" +
-                "var epEl=document.querySelector('.ep-btn.active,.episode-btn.active,[data-episode].active,.active[data-ep]');" +
+                "var epEl=sc.querySelector('.ep-btn.active,.episode-btn.active,[data-episode].active,.active[data-ep]');" +
                 "var epTxt=clkTxt||(epEl?(epEl.textContent||''):'');" +
                 "var season=1,episode=0;" +
                 "var ms=(epTxt+' '+dropTxt).match(/(?:S|Season)\\s*0*(\\d+)/i)||t.match(/\\bS0*(\\d+)\\b/i);" +
@@ -654,7 +654,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "2.5";
+            return "2.6";
         }
 
         @JavascriptInterface
