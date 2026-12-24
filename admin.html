@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MOVIE A2Z — App Admin Panel</title>
+<style>
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif}
+  body{margin:0;background:#0b0b0f;color:#fff;padding:14px;max-width:720px;margin:auto}
+  .card{background:#15151e;border:1px solid #262635;border-radius:14px;padding:14px;margin-bottom:14px}
+  h1{font-size:19px;margin:0 0 6px;color:#e50914}
+  h2{font-size:15px;margin:0 0 10px;color:#ffd54f}
+  label{display:block;font-size:12px;color:#aaa;margin:8px 0 4px}
+  input,textarea{width:100%;background:#0e0e14;border:1px solid #2c2c3d;color:#fff;border-radius:8px;padding:10px;font-size:13px}
+  textarea{min-height:130px;font-family:monospace}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  button{border:none;border-radius:8px;padding:10px 14px;font-weight:700;cursor:pointer;font-size:13px}
+  .btn-red{background:#e50914;color:#fff}
+  .btn-blue{background:#1976d2;color:#fff}
+  .btn-dark{background:#272736;color:#fff}
+  .btn-del{background:#b71c1c;color:#fff}
+  .patch-item{background:#101017;border:1px solid #262635;border-radius:10px;padding:10px;margin-top:10px}
+  .badge{font-size:11px;padding:2px 8px;border-radius:12px;font-weight:700}
+  .on{background:#1b5e20;color:#a5d6a7}
+  .off{background:#4e342e;color:#ffab91}
+  #status{font-size:12px;color:#4caf50;margin-top:6px}
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h1>MOVIE A2Z — App Admin Panel</h1>
+  <div style="font-size:12px;color:#aaa">এখান থেকে আপডেট নাম ও কোড Save করলেই অ্যাপে অটো আপডেট হয়ে যাবে (APK ইনস্টল ছাড়াই)।</div>
+  <div id="status">Loading...</div>
+</div>
+
+<div class="card">
+  <h2>App Remote Settings</h2>
+  <label>Site URL</label>
+  <input id="cfgUrl" placeholder="https://moviea2z.infinityfreeapp.com/">
+  <label>Live Notice (খালি রাখলে দেখাবে না)</label>
+  <input id="cfgNotice" placeholder="অ্যাপে স্বাগতম...">
+  <div class="row">
+    <div style="flex:1">
+      <label>Min Version Code</label>
+      <input id="cfgVer" type="number" value="1">
+    </div>
+    <div style="flex:2">
+      <label>New APK Download URL (ঐচ্ছিক)</label>
+      <input id="cfgApk" placeholder="https://...">
+    </div>
+  </div>
+  <div class="row">
+    <button class="btn-blue" onclick="saveAll()">Save Settings</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2 id="formTitle">নতুন App Update / Patch যোগ করুন</h2>
+  <input type="hidden" id="editIndex" value="-1">
+  <label>আপডেটের নাম (Patch Name)</label>
+  <input id="pName" placeholder="যেমন: Fix Dark S2 Download / Player Bridge">
+  <label>আপডেট কোড (JavaScript Code)</label>
+  <textarea id="pCode" placeholder="// এখানে JS কোড দিন..."></textarea>
+  <div class="row">
+    <button class="btn-red" onclick="savePatch()">Save & Auto-Update App</button>
+    <button class="btn-dark" onclick="resetForm()">Clear</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Active App Updates (<span id="pCount">0</span>)</h2>
+  <div id="patchList"></div>
+</div>
+
+<script>
+const DB = "https://ss-viral-zone-default-rtdb.firebaseio.com/ma2z_app_patches.json";
+let state = {
+  config: { site_url: "https://moviea2z.infinityfreeapp.com/", notice: "", min_version_code: 1, apk_url: "" },
+  patches: []
+};
+
+async function loadData() {
+  try {
+    const r = await fetch(DB + "?t=" + Date.now());
+    const d = await r.json();
+    if (d && typeof d === "object") {
+      if (d.config) state.config = Object.assign(state.config, d.config);
+      if (Array.isArray(d.patches)) state.patches = d.patches.filter(Boolean);
+      else if (d.patches && typeof d.patches === "object") state.patches = Object.values(d.patches).filter(Boolean);
+    }
+    document.getElementById("cfgUrl").value = state.config.site_url || "";
+    document.getElementById("cfgNotice").value = state.config.notice || "";
+    document.getElementById("cfgVer").value = state.config.min_version_code || 1;
+    document.getElementById("cfgApk").value = state.config.apk_url || "";
+    renderPatches();
+    setStatus("Connected to App Cloud");
+  } catch (e) {
+    setStatus("Error loading: " + e.message, true);
+  }
+}
+
+function setStatus(msg, err) {
+  const el = document.getElementById("status");
+  el.textContent = msg;
+  el.style.color = err ? "#ff5252" : "#4caf50";
+}
+
+async function saveAll() {
+  state.config = {
+    site_url: document.getElementById("cfgUrl").value.trim() || "https://moviea2z.infinityfreeapp.com/",
+    notice: document.getElementById("cfgNotice").value.trim(),
+    min_version_code: parseInt(document.getElementById("cfgVer").value, 10) || 1,
+    apk_url: document.getElementById("cfgApk").value.trim()
+  };
+  setStatus("Saving...");
+  try {
+    await fetch(DB, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state)
+    });
+    setStatus("Saved! অ্যাপ রিস্টার্ট/রিলোড দিলেই অটো আপডেট হয়ে যাবে।");
+    renderPatches();
+  } catch (e) {
+    setStatus("Save failed: " + e.message, true);
+  }
+}
+
+function savePatch() {
+  const name = document.getElementById("pName").value.trim();
+  const code = document.getElementById("pCode").value;
+  const idx = parseInt(document.getElementById("editIndex").value, 10);
+  if (!name || !code.trim()) return alert("নাম ও কোড দিন");
+
+  const obj = {
+    id: name.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+    name: name,
+    code: code,
+    enabled: idx >= 0 && state.patches[idx] ? state.patches[idx].enabled !== false : true,
+    updatedAt: new Date().toLocaleString()
+  };
+
+  if (idx >= 0) state.patches[idx] = obj;
+  else state.patches.unshift(obj);
+
+  resetForm();
+  saveAll();
+}
+
+function editPatch(i) {
+  const p = state.patches[i];
+  document.getElementById("editIndex").value = i;
+  document.getElementById("formTitle").textContent = "Edit Update: " + p.name;
+  document.getElementById("pName").value = p.name;
+  document.getElementById("pCode").value = p.code;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function togglePatch(i) {
+  state.patches[i].enabled = !(state.patches[i].enabled !== false);
+  saveAll();
+}
+
+function deletePatch(i) {
+  if (!confirm("Delete this update?")) return;
+  state.patches.splice(i, 1);
+  saveAll();
+}
+
+function resetForm() {
+  document.getElementById("editIndex").value = -1;
+  document.getElementById("formTitle").textContent = "নতুন App Update / Patch যোগ করুন";
+  document.getElementById("pName").value = "";
+  document.getElementById("pCode").value = "";
+}
+
+function renderPatches() {
+  const box = document.getElementById("patchList");
+  document.getElementById("pCount").textContent = state.patches.length;
+  box.innerHTML = "";
+  state.patches.forEach((p, i) => {
+    const on = p.enabled !== false;
+    const div = document.createElement("div");
+    div.className = "patch-item";
+    div.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b>${esc(p.name)}</b>
+        <span class="badge ${on ? 'on' : 'off'}">${on ? 'ACTIVE' : 'OFF'}</span>
+      </div>
+      <div style="font-size:11px;color:#888;margin:4px 0">${esc(p.updatedAt || '')}</div>
+      <div class="row">
+        <button class="btn-dark" onclick="editPatch(${i})">Edit</button>
+        <button class="btn-blue" onclick="togglePatch(${i})">${on ? 'Disable' : 'Enable'}</button>
+        <button class="btn-del" onclick="deletePatch(${i})">Delete</button>
+      </div>`;
+    box.appendChild(div);
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+loadData();
+</script>
+</body>
+</html>
