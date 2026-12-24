@@ -42,6 +42,7 @@ public class DownloadRepository {
         public long totalBytes;
     }
 
+    private static final String BASE_URL = "https://moviea2z.infinityfreeapp.com";
     private static final String PREFS_NAME = "ma2z_downloads_prefs";
     private static final String KEY_ITEMS = "download_items";
     private static DownloadRepository instance;
@@ -63,6 +64,16 @@ public class DownloadRepository {
             instance = new DownloadRepository(context);
         }
         return instance;
+    }
+
+    public static String normalizeUrl(String url) {
+        if (url == null) return "";
+        String u = url.trim();
+        if (u.startsWith("http://") || u.startsWith("https://")) return u;
+        if (u.startsWith("//")) return "https:" + u;
+        if (u.startsWith("/")) return BASE_URL + u;
+        if (!u.contains("://")) return BASE_URL + "/" + u;
+        return u;
     }
 
     public synchronized List<DownloadItem> getItems() {
@@ -129,11 +140,12 @@ public class DownloadRepository {
         enqueueEpisode(url, title, posterUrl, slug, "", "", 1, 0);
     }
 
-    public void enqueueEpisode(String url, String title, String posterUrl, String slug,
+    public void enqueueEpisode(String rawUrl, String title, String posterUrl, String slug,
                                String seriesId, String seriesTitle, int season, int episode) {
-        if (url == null || url.trim().isEmpty()) return;
+        String url = normalizeUrl(rawUrl);
+        if (url.isEmpty()) return;
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            mainHandler.post(() -> Toast.makeText(appContext, "Direct HTTP link required: " + url, Toast.LENGTH_LONG).show());
+            mainHandler.post(() -> Toast.makeText(appContext, "Unsupported link: " + url, Toast.LENGTH_LONG).show());
             return;
         }
 
@@ -178,7 +190,7 @@ public class DownloadRepository {
             synchronized (this) {
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.getJSONObject(i);
-                    String url = o.optString("url", "");
+                    String url = normalizeUrl(o.optString("url", ""));
                     if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
 
                     boolean exists = false;
