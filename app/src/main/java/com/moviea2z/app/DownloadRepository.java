@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 
@@ -131,6 +132,10 @@ public class DownloadRepository {
     public void enqueueEpisode(String url, String title, String posterUrl, String slug,
                                String seriesId, String seriesTitle, int season, int episode) {
         if (url == null || url.trim().isEmpty()) return;
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            mainHandler.post(() -> Toast.makeText(appContext, "Direct HTTP link required: " + url, Toast.LENGTH_LONG).show());
+            return;
+        }
 
         synchronized (this) {
             for (DownloadItem existing : items) {
@@ -156,9 +161,9 @@ public class DownloadRepository {
                     outFile.getAbsolutePath(), seriesId, seriesTitle, season, episode);
 
             if (seriesId != null && !seriesId.trim().isEmpty()) {
-                items.add(item); // Keep episodes in sequential order 1 -> 10
+                items.add(item);
             } else {
-                items.add(0, item); // New movies at top
+                items.add(0, item);
             }
             saveItems();
         }
@@ -174,7 +179,7 @@ public class DownloadRepository {
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.getJSONObject(i);
                     String url = o.optString("url", "");
-                    if (url.isEmpty()) continue;
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
 
                     boolean exists = false;
                     for (DownloadItem ex : items) {
@@ -369,7 +374,15 @@ public class DownloadRepository {
     }
 
     private void startService() {
-        Intent intent = new Intent(appContext, DownloadService.class);
-        ContextCompat.startForegroundService(appContext, intent);
+        try {
+            Intent intent = new Intent(appContext, DownloadService.class);
+            ContextCompat.startForegroundService(appContext, intent);
+        } catch (Throwable t) {
+            try {
+                appContext.startService(new Intent(appContext, DownloadService.class));
+            } catch (Throwable e) {
+                mainHandler.post(() -> Toast.makeText(appContext, "Service start error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }
     }
 }
