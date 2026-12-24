@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -19,7 +20,9 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -37,8 +40,12 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.OkHttpClient;
@@ -59,12 +66,15 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private TextView tvStorageInfo;
     private TextView tvDownloadsHeader;
     private ImageButton btnSeriesBack;
+    private HorizontalScrollView seasonTabsScroll;
+    private LinearLayout seasonTabsContainer;
     private BottomNavigationView bottomNav;
 
     private DownloadRepository repo;
     private DownloadsAdapter adapter;
     private String currentSeriesId = null;
     private String currentSeriesTitle = "";
+    private int selectedSeason = 1;
     private String currentSiteUrl = DEFAULT_SITE_URL;
     private boolean noticeShown = false;
 
@@ -90,6 +100,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         tvStorageInfo = findViewById(R.id.tvStorageInfo);
         tvDownloadsHeader = findViewById(R.id.tvDownloadsHeader);
         btnSeriesBack = findViewById(R.id.btnSeriesBack);
+        seasonTabsScroll = findViewById(R.id.seasonTabsScroll);
+        seasonTabsContainer = findViewById(R.id.seasonTabsContainer);
         bottomNav = findViewById(R.id.bottomNav);
 
         btnSeriesBack.setOnClickListener(v -> {
@@ -189,7 +201,15 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         }
     }
 
+    private void injectClickTracker() {
+        String tracker = "(function(){if(window.__ma2zClickTrack)return;window.__ma2zClickTrack=true;" +
+                "document.addEventListener('click',function(e){window.__ma2zLastClickEl=e.target;window.__ma2zLastClickTs=Date.now();},true);" +
+                "})();";
+        webView.evaluateJavascript(tracker, null);
+    }
+
     private void injectCachedAppPatches() {
+        injectClickTracker();
         try {
             SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
             String raw = sp.getString("raw_json", "");
@@ -303,6 +323,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             public void onOpenSeries(DownloadRepository.DisplayRow seriesRow) {
                 currentSeriesId = seriesRow.seriesId;
                 currentSeriesTitle = seriesRow.seriesTitle;
+                selectedSeason = 1;
                 refreshDownloadsUI();
             }
 
@@ -330,26 +351,42 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private void grabPageMetaAndDownload(String url) {
         String js = "(function(){" +
                 "function isVis(el){if(!el)return false;var s=getComputedStyle(el);if(s.display==='none'||s.visibility==='hidden'||s.opacity==='0')return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}" +
+                "function cleanTitle(s){return (s||'').replace(/\\s*[-|]\\s*MOVIE\\s*A2Z.*/i,'').trim();}" +
+                "var scope=null;" +
+                "var clk=window.__ma2zLastClickEl;" +
+                "if(clk&&window.__ma2zLastClickTs&&(Date.now()-window.__ma2zLastClickTs<15000)){" +
+                "  var p=clk;" +
+                "  while(p&&p!==document.body){if(isVis(p)&&p.querySelector('h1,h2,.movie-title,.watch-title,.detail-title')&&p.getBoundingClientRect().height>250){scope=p;break;}p=p.parentElement;}" +
+                "}" +
+                "if(!scope){" +
+                "  var pt=document.elementFromPoint(window.innerWidth/2,window.innerHeight/3);" +
+                "  var p2=pt;" +
+                "  while(p2&&p2!==document.body){if(isVis(p2)&&p2.querySelector('h1,h2,.movie-title,.watch-title,.detail-title')&&p2.getBoundingClientRect().height>250){scope=p2;break;}p2=p2.parentElement;}" +
+                "}" +
+                "if(!scope)scope=document.body;" +
                 "var t='';var p='';" +
-                "var scopes=document.querySelectorAll('[id*=\"detail\"],[class*=\"detail\"],[id*=\"watch\"],[class*=\"watch\"],[class*=\"modal\"],[class*=\"sheet\"],main,body');" +
-                "var scope=document.body;" +
-                "for(var i=scopes.length-1;i>=0;i--){if(isVis(scopes[i])&&scopes[i].querySelector('h1,h2,.movie-title,.title')){scope=scopes[i];break;}}" +
-                "var hs=scope.querySelectorAll('h1,h2,.movie-title,.watch-title,[data-movie-title]');" +
-                "for(var i=0;i<hs.length;i++){if(isVis(hs[i])){var txt=(hs[i].getAttribute('data-movie-title')||hs[i].textContent||'').trim();if(txt&&txt.toLowerCase().indexOf('movie a2z')===-1&&txt.length<120){t=txt;break;}}}" +
+                "var hs=scope.querySelectorAll('h1,.watch-title,.detail-title,.movie-title,[data-movie-title],h2');" +
+                "for(var i=hs.length-1;i>=0;i--){if(isVis(hs[i])){var txt=cleanTitle(hs[i].getAttribute('data-movie-title')||hs[i].textContent||'');if(txt&&txt.toLowerCase().indexOf('movie a2z')===-1&&txt.toLowerCase().indexOf('episodes')===-1&&txt.toLowerCase().indexOf('audio')===-1&&txt.length<100){t=txt;break;}}}" +
                 "if(!t){try{var slug=new URLSearchParams(location.search).get('watch')||'';if(slug)t=slug.replace(/[-_]+/g,' ').replace(/\\b\\w/g,function(c){return c.toUpperCase();});}catch(e){}}" +
-                "if(!t)t=document.title;" +
+                "if(!t)t=cleanTitle(document.title)||'MOVIE A2Z';" +
                 "var imgs=scope.querySelectorAll('img');" +
-                "for(var j=0;j<imgs.length;j++){if(isVis(imgs[j])){var r=imgs[j].getBoundingClientRect();var src=imgs[j].currentSrc||imgs[j].src||'';if(src&&r.width>=55&&r.height>=70&&src.toLowerCase().indexOf('logo')===-1&&src.indexOf('data:')!==0){p=src;break;}}}" +
-                "if(!p){var mi=document.querySelector('meta[property=\"og:image\"]');if(mi)p=mi.content||'';}" +
-                "var season=1,episode=0,seriesId='',seriesTitle=t;" +
+                "for(var j=imgs.length-1;j>=0;j--){if(isVis(imgs[j])){var r=imgs[j].getBoundingClientRect();var src=imgs[j].currentSrc||imgs[j].src||'';if(src&&r.width>=55&&r.height>=70&&src.toLowerCase().indexOf('logo')===-1&&src.indexOf('data:')!==0){p=src;break;}}}" +
+                "if(!p){var bgs=scope.querySelectorAll('[style*=\"background\"]');for(var k=0;k<bgs.length;k++){if(isVis(bgs[k])){var bg=getComputedStyle(bgs[k]).backgroundImage||'';var m=bg.match(/url\\([\"']?([^\"')]+)[\"']?\\)/i);if(m&&m[1]){p=m[1];break;}}}}" +
+                "var season=1,episode=0;" +
+                "var clkTxt=(clk&&clk.closest)?(function(){var c=clk.closest('[data-episode],[data-ep],.ep-card,.episode-card,.ep-item');return c?(c.textContent||''):'';})():'';" +
+                "var dropEl=scope.querySelector('select,.season-select,[class*=\"season\"]');" +
+                "var dropTxt=dropEl?(dropEl.value||dropEl.textContent||''):'';" +
                 "var epEl=scope.querySelector('.ep-btn.active,.episode-btn.active,[data-episode].active,.active[data-ep]');" +
-                "var epTxt=epEl?(epEl.textContent||''):'';" +
-                "var ms=(epTxt+' '+t).match(/(?:S|Season)\\s*0*(\\d+)/i);" +
-                "var me=(epTxt+' '+t).match(/(?:E|Ep|Episode)\\s*0*(\\d+)/i);" +
+                "var epTxt=clkTxt||(epEl?(epEl.textContent||''):'');" +
+                "var ms=(epTxt+' '+dropTxt).match(/(?:S|Season)\\s*0*(\\d+)/i)||t.match(/\\bS0*(\\d+)\\b/i);" +
+                "var me=epTxt.match(/(?:E|Ep|Episode)\\s*0*(\\d+)/i);" +
                 "if(ms)season=parseInt(ms[1],10)||1;" +
                 "if(me)episode=parseInt(me[1],10)||0;" +
-                "if(episode>0){var sl='';try{sl=new URLSearchParams(location.search).get('watch')||'';}catch(e){}seriesId=sl||t.toLowerCase().replace(/[^a-z0-9]/g,'');}" +
-                "return JSON.stringify({t:t,p:p,sid:seriesId,st:seriesTitle,s:season,e:episode});" +
+                "if(!episode&&clk&&clk.getAttribute){var de=clk.getAttribute('data-episode')||clk.getAttribute('data-ep');if(de)episode=parseInt(de,10)||0;}" +
+                "var baseTitle=t.replace(/\\s+S0*\\d+\\b/i,'').trim()||t;" +
+                "var seriesId='';" +
+                "if(episode>0){seriesId=baseTitle.toLowerCase().replace(/[^a-z0-9]/g,'');}" +
+                "return JSON.stringify({t:t,p:p,sid:seriesId,st:baseTitle,s:season,e:episode});" +
                 "})();";
 
         webView.evaluateJavascript(js, value -> {
@@ -486,22 +523,81 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         });
     }
 
+    private void renderSeasonTabs(List<DownloadItem> allEpisodes) {
+        Set<Integer> seasonSet = new LinkedHashSet<>();
+        for (DownloadItem ep : allEpisodes) {
+            seasonSet.add(ep.season > 0 ? ep.season : 1);
+        }
+        List<Integer> seasons = new ArrayList<>(seasonSet);
+        Collections.sort(seasons);
+
+        if (seasons.isEmpty()) {
+            seasonTabsScroll.setVisibility(View.GONE);
+            return;
+        }
+        if (!seasons.contains(selectedSeason)) {
+            selectedSeason = seasons.get(0);
+        }
+
+        seasonTabsScroll.setVisibility(View.VISIBLE);
+        seasonTabsContainer.removeAllViews();
+
+        float density = getResources().getDisplayMetrics().density;
+        int padH = Math.round(14 * density);
+        int padV = Math.round(7 * density);
+        int marginR = Math.round(8 * density);
+
+        for (int s : seasons) {
+            TextView pill = new TextView(this);
+            pill.setText("Season " + s);
+            pill.setTextSize(13f);
+            pill.setPadding(padH, padV, padH, padV);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, marginR, 0);
+            pill.setLayoutParams(lp);
+
+            boolean active = (s == selectedSeason);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(20 * density);
+            bg.setColor(active ? 0xFFE50914 : 0xFF1F1F2B);
+            pill.setBackground(bg);
+            pill.setTextColor(active ? 0xFFFFFFFF : 0xFFAAAAAA);
+
+            pill.setOnClickListener(v -> {
+                selectedSeason = s;
+                refreshDownloadsUI();
+            });
+            seasonTabsContainer.addView(pill);
+        }
+    }
+
     private void refreshDownloadsUI() {
         if (currentSeriesId != null) {
-            List<DownloadItem> eps = repo.getEpisodesForSeries(currentSeriesId);
-            if (eps.isEmpty()) {
+            List<DownloadItem> allEps = repo.getEpisodesForSeries(currentSeriesId);
+            if (allEps.isEmpty()) {
                 currentSeriesId = null;
                 currentSeriesTitle = "";
             } else {
                 btnSeriesBack.setVisibility(View.VISIBLE);
                 tvDownloadsHeader.setText(currentSeriesTitle);
-                adapter.submitEpisodes(eps);
-                tvStorageInfo.setText(eps.size() + " episodes");
+                renderSeasonTabs(allEps);
+
+                List<DownloadItem> seasonEps = new ArrayList<>();
+                for (DownloadItem ep : allEps) {
+                    int s = ep.season > 0 ? ep.season : 1;
+                    if (s == selectedSeason) seasonEps.add(ep);
+                }
+                adapter.submitEpisodes(seasonEps);
+                tvStorageInfo.setText("S" + selectedSeason + " • " + seasonEps.size() + " eps");
                 tvEmptyDownloads.setVisibility(View.GONE);
                 return;
             }
         }
 
+        seasonTabsScroll.setVisibility(View.GONE);
         btnSeriesBack.setVisibility(View.GONE);
         tvDownloadsHeader.setText("Downloads");
         List<DownloadRepository.DisplayRow> rows = repo.getMainDisplayRows();
@@ -529,7 +625,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "2.1";
+            return "2.2";
         }
 
         @JavascriptInterface
