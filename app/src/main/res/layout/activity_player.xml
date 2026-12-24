@@ -14,19 +14,33 @@
         app:show_buffering="when_playing"
         app:use_controller="true" />
 
+    <TextView
+        android:id="@+id/tvGestureOsd"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="#B3000000"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp"
+        android:text="100%"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#77000000"
+        android:background="#88000000"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="10dp">
 
         <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_back"
             app:tint="#FFFFFF" />
@@ -35,26 +49,71 @@
             android:id="@+id/tvVideoTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="MOVIE A2Z Player"
             android:textColor="#FFFFFF"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/btnNextEp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_next"
+            android:visibility="gone"
+            app:tint="#FFFFFF" />
+
+        <ImageButton
+            android:id="@+id/btnAspect"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_aspect"
+            app:tint="#FFFFFF" />
+
+        <ImageButton
+            android:id="@+id/btnRotate"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_rotate"
+            app:tint="#FFFFFF" />
 
         <TextView
             android:id="@+id/btnSpeed"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginHorizontal="4dp"
             android:background="#33FFFFFF"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="5dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
             android:text="1.0x"
             android:textColor="#FFFFFF"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/btnLock"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_lock"
+            app:tint="#FFFFFF" />
     </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/btnUnlock"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="16dp"
+        android:background="#88000000"
+        android:src="@drawable/ic_lock"
+        android:visibility="gone"
+        app:tint="#E50914" />
 
 </FrameLayout>
