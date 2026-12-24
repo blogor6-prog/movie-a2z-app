@@ -22,19 +22,35 @@ public class DownloadsAdapter extends RecyclerView.Adapter<DownloadsAdapter.VH> 
 
     public interface ActionCallback {
         void onPlay(DownloadItem item);
-        void onDelete(DownloadItem item);
+        void onPause(DownloadItem item);
+        void onResume(DownloadItem item);
+        void onDeleteItem(DownloadItem item);
+        void onOpenSeries(DownloadRepository.DisplayRow seriesRow);
+        void onResumeSeries(DownloadRepository.DisplayRow seriesRow);
+        void onDeleteSeries(DownloadRepository.DisplayRow seriesRow);
     }
 
-    private final List<DownloadItem> list = new ArrayList<>();
+    private final List<DownloadRepository.DisplayRow> rows = new ArrayList<>();
     private final ActionCallback callback;
 
     public DownloadsAdapter(ActionCallback callback) {
         this.callback = callback;
     }
 
-    public void submitList(List<DownloadItem> newList) {
-        list.clear();
-        list.addAll(newList);
+    public void submitMainRows(List<DownloadRepository.DisplayRow> newRows) {
+        rows.clear();
+        rows.addAll(newRows);
+        notifyDataSetChanged();
+    }
+
+    public void submitEpisodes(List<DownloadItem> episodes) {
+        rows.clear();
+        for (DownloadItem ep : episodes) {
+            DownloadRepository.DisplayRow r = new DownloadRepository.DisplayRow();
+            r.type = DownloadRepository.DisplayRow.TYPE_SINGLE;
+            r.singleItem = ep;
+            rows.add(r);
+        }
         notifyDataSetChanged();
     }
 
@@ -47,47 +63,132 @@ public class DownloadsAdapter extends RecyclerView.Adapter<DownloadsAdapter.VH> 
 
     @Override
     public void onBindViewHolder(@NonNull VH holder, int position) {
-        DownloadItem item = list.get(position);
-        holder.tvTitle.setText(item.title);
-
-        if (item.posterUrl != null && !item.posterUrl.isEmpty()) {
-            Glide.with(holder.itemView.getContext())
-                    .load(item.posterUrl)
-                    .centerCrop()
-                    .into(holder.ivPoster);
+        DownloadRepository.DisplayRow row = rows.get(position);
+        if (row.type == DownloadRepository.DisplayRow.TYPE_SERIES) {
+            bindSeries(holder, row);
         } else {
-            holder.ivPoster.setImageDrawable(null);
+            bindSingle(holder, row.singleItem);
+        }
+    }
+
+    private void bindSeries(VH h, DownloadRepository.DisplayRow row) {
+        h.tvBadge.setVisibility(View.VISIBLE);
+        h.tvBadge.setText(row.episodes.size() + " EP");
+        h.tvTitle.setText(row.seriesTitle);
+
+        loadPoster(h.ivPoster, row.posterUrl);
+
+        int totalEps = row.episodes.size();
+        if (row.activeCount > 0) {
+            h.tvStatus.setText(row.completedCount + "/" + totalEps + " Offline • Downloading...");
+            h.tvStatus.setTextColor(0xFFFFD54F);
+            h.progressBar.setVisibility(View.VISIBLE);
+            int overall = totalEps > 0 ? (row.completedCount * 100) / totalEps : 0;
+            h.progressBar.setIndeterminate(false);
+            h.progressBar.setProgress(overall);
+        } else {
+            h.progressBar.setVisibility(View.GONE);
+            h.tvStatus.setText(row.completedCount + "/" + totalEps + " Offline • " + formatSize(row.downloadedBytes));
+            h.tvStatus.setTextColor(row.completedCount == totalEps ? 0xFF4CAF50 : 0xFFAAAAAA);
         }
 
+        h.btnAction.setVisibility(View.VISIBLE);
+        h.btnAction.setText("Open (" + totalEps + ")");
+        h.btnAction.setIconResource(R.drawable.ic_play);
+        h.btnAction.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFE50914));
+
+        h.itemView.setOnClickListener(v -> callback.onOpenSeries(row));
+        h.btnAction.setOnClickListener(v -> callback.onOpenSeries(row));
+        h.btnDelete.setOnClickListener(v -> callback.onDeleteSeries(row));
+    }
+
+    private void bindSingle(VH h, DownloadItem item) {
+        h.tvBadge.setVisibility(View.GONE);
+        h.tvTitle.setText(item.getDisplayTitle());
+        loadPoster(h.ivPoster, item.posterUrl);
+        h.itemView.setOnClickListener(null);
+
         if (DownloadItem.STATUS_COMPLETED.equals(item.status)) {
-            holder.progressBar.setVisibility(View.GONE);
-            holder.btnPlay.setVisibility(View.VISIBLE);
-            holder.tvStatus.setText("Offline Ready • " + formatSize(item.totalBytes));
-            holder.tvStatus.setTextColor(0xFF4CAF50);
+            h.progressBar.setVisibility(View.GONE);
+            h.tvStatus.setText("Offline Ready • " + formatSize(item.totalBytes));
+            h.tvStatus.setTextColor(0xFF4CAF50);
+
+            h.btnAction.setVisibility(View.VISIBLE);
+            h.btnAction.setText("Play");
+            h.btnAction.setIconResource(R.drawable.ic_play);
+            h.btnAction.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFE50914));
+            h.btnAction.setOnClickListener(v -> callback.onPlay(item));
+
         } else if (DownloadItem.STATUS_DOWNLOADING.equals(item.status)) {
-            holder.progressBar.setVisibility(View.VISIBLE);
-            holder.progressBar.setIndeterminate(item.totalBytes <= 0);
-            holder.progressBar.setProgress(item.progress);
-            holder.btnPlay.setVisibility(View.GONE);
+            h.progressBar.setVisibility(View.VISIBLE);
+            h.progressBar.setIndeterminate(item.totalBytes <= 0);
+            h.progressBar.setProgress(item.progress);
+
             String sizeText = item.totalBytes > 0
                     ? item.progress + "% (" + formatSize(item.downloadedBytes) + " / " + formatSize(item.totalBytes) + ")"
                     : formatSize(item.downloadedBytes);
-            holder.tvStatus.setText("Downloading... " + sizeText);
-            holder.tvStatus.setTextColor(0xFFAAAAAA);
+            h.tvStatus.setText("Downloading... " + sizeText);
+            h.tvStatus.setTextColor(0xFFAAAAAA);
+
+            h.btnAction.setVisibility(View.VISIBLE);
+            h.btnAction.setText("Pause");
+            h.btnAction.setIconResource(R.drawable.ic_pause);
+            h.btnAction.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF3A3A48));
+            h.btnAction.setOnClickListener(v -> callback.onPause(item));
+
+        } else if (DownloadItem.STATUS_QUEUED.equals(item.status)) {
+            h.progressBar.setVisibility(View.VISIBLE);
+            h.progressBar.setIndeterminate(true);
+            h.tvStatus.setText("Queued (Auto-starts next)...");
+            h.tvStatus.setTextColor(0xFFFFD54F);
+
+            h.btnAction.setVisibility(View.VISIBLE);
+            h.btnAction.setText("Pause");
+            h.btnAction.setIconResource(R.drawable.ic_pause);
+            h.btnAction.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF3A3A48));
+            h.btnAction.setOnClickListener(v -> callback.onPause(item));
+
+        } else if (DownloadItem.STATUS_PAUSED.equals(item.status)) {
+            h.progressBar.setVisibility(View.VISIBLE);
+            h.progressBar.setIndeterminate(false);
+            h.progressBar.setProgress(item.progress);
+            h.tvStatus.setText("Paused at " + item.progress + "% (" + formatSize(item.downloadedBytes) + ")");
+            h.tvStatus.setTextColor(0xFFFFB74D);
+
+            h.btnAction.setVisibility(View.VISIBLE);
+            h.btnAction.setText("Resume");
+            h.btnAction.setIconResource(R.drawable.ic_refresh);
+            h.btnAction.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF1976D2));
+            h.btnAction.setOnClickListener(v -> callback.onResume(item));
+
         } else {
-            holder.progressBar.setVisibility(View.GONE);
-            holder.btnPlay.setVisibility(View.GONE);
-            holder.tvStatus.setText("Download Failed");
-            holder.tvStatus.setTextColor(0xFFFF5252);
+            h.progressBar.setVisibility(item.downloadedBytes > 0 ? View.VISIBLE : View.GONE);
+            h.progressBar.setIndeterminate(false);
+            h.progressBar.setProgress(item.progress);
+            h.tvStatus.setText("Failed at " + item.progress + "% (" + formatSize(item.downloadedBytes) + ")");
+            h.tvStatus.setTextColor(0xFFFF5252);
+
+            h.btnAction.setVisibility(View.VISIBLE);
+            h.btnAction.setText("Try Again");
+            h.btnAction.setIconResource(R.drawable.ic_refresh);
+            h.btnAction.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFE50914));
+            h.btnAction.setOnClickListener(v -> callback.onResume(item));
         }
 
-        holder.btnPlay.setOnClickListener(v -> callback.onPlay(item));
-        holder.btnDelete.setOnClickListener(v -> callback.onDelete(item));
+        h.btnDelete.setOnClickListener(v -> callback.onDeleteItem(item));
+    }
+
+    private void loadPoster(ImageView iv, String url) {
+        if (url != null && !url.isEmpty()) {
+            Glide.with(iv.getContext()).load(url).centerCrop().into(iv);
+        } else {
+            iv.setImageDrawable(null);
+        }
     }
 
     @Override
     public int getItemCount() {
-        return list.size();
+        return rows.size();
     }
 
     private String formatSize(long bytes) {
@@ -101,9 +202,9 @@ public class DownloadsAdapter extends RecyclerView.Adapter<DownloadsAdapter.VH> 
 
     static class VH extends RecyclerView.ViewHolder {
         ImageView ivPoster;
-        TextView tvTitle, tvStatus;
+        TextView tvTitle, tvStatus, tvBadge;
         ProgressBar progressBar;
-        MaterialButton btnPlay;
+        MaterialButton btnAction;
         ImageButton btnDelete;
 
         VH(@NonNull View itemView) {
@@ -111,8 +212,9 @@ public class DownloadsAdapter extends RecyclerView.Adapter<DownloadsAdapter.VH> 
             ivPoster = itemView.findViewById(R.id.ivPoster);
             tvTitle = itemView.findViewById(R.id.tvTitle);
             tvStatus = itemView.findViewById(R.id.tvStatus);
+            tvBadge = itemView.findViewById(R.id.tvBadge);
             progressBar = itemView.findViewById(R.id.progressBar);
-            btnPlay = itemView.findViewById(R.id.btnPlay);
+            btnAction = itemView.findViewById(R.id.btnAction);
             btnDelete = itemView.findViewById(R.id.btnDelete);
         }
     }
