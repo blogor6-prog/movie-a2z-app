@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -33,13 +34,22 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 public class MainActivity extends AppCompatActivity implements DownloadRepository.Listener {
 
-    private static final String SITE_URL = "https://moviea2z.infinityfreeapp.com/";
+    private static final String DEFAULT_SITE_URL = "https://moviea2z.infinityfreeapp.com/";
+    private static final String APP_PATCHES_URL = "https://ss-viral-zone-default-rtdb.firebaseio.com/ma2z_app_patches.json";
+    private static final String PREF_PATCHES = "ma2z_app_patches_cache";
 
     private WebView webView;
     private ProgressBar webProgressBar;
@@ -55,6 +65,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private DownloadsAdapter adapter;
     private String currentSeriesId = null;
     private String currentSeriesTitle = "";
+    private String currentSiteUrl = DEFAULT_SITE_URL;
+    private boolean noticeShown = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -65,6 +77,10 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         showLastCrashIfAny();
         requestNotifPermissionIfNeeded();
         repo = DownloadRepository.getInstance(this);
+
+        SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
+        currentSiteUrl = sp.getString("site_url", DEFAULT_SITE_URL);
+        if (currentSiteUrl.isEmpty()) currentSiteUrl = DEFAULT_SITE_URL;
 
         webContainer = findViewById(R.id.webContainer);
         downloadsContainer = findViewById(R.id.downloadsContainer);
@@ -89,7 +105,132 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         repo.addListener(this);
         refreshDownloadsUI();
-        webView.loadUrl(SITE_URL);
+        webView.loadUrl(currentSiteUrl);
+        fetchRemoteAppPatches();
+    }
+
+    private void fetchRemoteAppPatches() {
+        new Thread(() -> {
+            try {
+                OkHttpClient client = new OkHttpClient.Builder()
+                        .connectTimeout(15, TimeUnit.SECONDS)
+                        .readTimeout(15, TimeUnit.SECONDS)
+                        .build();
+                Request req = new Request.Builder()
+                        .url(APP_PATCHES_URL + "?t=" + System.currentTimeMillis())
+                        .build();
+                try (Response res = client.newCall(req).execute()) {
+                    if (!res.isSuccessful() || res.body() == null) return;
+                    String body = res.body().string();
+                    if (body == null || body.equals("null") || body.trim().isEmpty()) return;
+
+                    JSONObject root = new JSONObject(body);
+                    SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
+                    sp.edit().putString("raw_json", body).apply();
+
+                    JSONObject cfg = root.optJSONObject("config");
+                    if (cfg != null) {
+                        String newUrl = cfg.optString("site_url", "").trim();
+                        if (!newUrl.isEmpty() && newUrl.startsWith("http")) {
+                            sp.edit().putString("site_url", newUrl).apply();
+                            if (!newUrl.equals(currentSiteUrl)) {
+                                currentSiteUrl = newUrl;
+                                runOnUiThread(() -> webView.loadUrl(currentSiteUrl));
+                            }
+                        }
+                        runOnUiThread(() -> handleRemoteConfig(cfg));
+                    }
+
+                    runOnUiThread(this::injectCachedAppPatches);
+                }
+            } catch (Throwable ignored) {
+            }
+        }).start();
+    }
+
+    private void handleRemoteConfig(JSONObject cfg) {
+        if (noticeShown) return;
+        int remoteVer = cfg.optInt("min_version_code", 0);
+        String apkUrl = cfg.optString("apk_url", "").trim();
+        String notice = cfg.optString("notice", "").trim();
+
+        int localVer = 1;
+        try {
+            PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            localVer = pInfo.versionCode;
+        } catch (Exception ignored) {
+        }
+
+        if (remoteVer > localVer && !apkUrl.isEmpty()) {
+            noticeShown = true;
+            new AlertDialog.Builder(this)
+                    .setTitle("New App Update Available")
+                    .setMessage(notice.isEmpty() ? "A new version of MOVIE A2Z is available." : notice)
+                    .setPositiveButton("Update Now", (d, w) -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)));
+                        } catch (Exception ignored) {
+                        }
+                    })
+                    .setNegativeButton("Later", null)
+                    .show();
+        } else if (!notice.isEmpty()) {
+            SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
+            String lastNotice = sp.getString("last_notice", "");
+            if (!notice.equals(lastNotice)) {
+                sp.edit().putString("last_notice", notice).apply();
+                noticeShown = true;
+                new AlertDialog.Builder(this)
+                        .setTitle("MOVIE A2Z Notice")
+                        .setMessage(notice)
+                        .setPositiveButton("OK", null)
+                        .show();
+            }
+        }
+    }
+
+    private void injectCachedAppPatches() {
+        try {
+            SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
+            String raw = sp.getString("raw_json", "");
+            if (raw.isEmpty()) return;
+
+            JSONObject root = new JSONObject(raw);
+            Object patchesObj = root.opt("patches");
+            if (patchesObj == null) return;
+
+            StringBuilder combined = new StringBuilder();
+            if (patchesObj instanceof JSONArray) {
+                JSONArray arr = (JSONArray) patchesObj;
+                for (int i = 0; i < arr.length(); i++) {
+                    appendPatchIfEnabled(combined, arr.optJSONObject(i));
+                }
+            } else if (patchesObj instanceof JSONObject) {
+                JSONObject map = (JSONObject) patchesObj;
+                Iterator<String> keys = map.keys();
+                while (keys.hasNext()) {
+                    appendPatchIfEnabled(combined, map.optJSONObject(keys.next()));
+                }
+            }
+
+            if (combined.length() > 0) {
+                webView.evaluateJavascript(combined.toString(), null);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void appendPatchIfEnabled(StringBuilder sb, JSONObject patch) {
+        if (patch == null) return;
+        boolean enabled = patch.optBoolean("enabled", true);
+        String code = patch.optString("code", "");
+        String id = patch.optString("id", "patch_" + Math.abs(code.hashCode())).replaceAll("[^a-zA-Z0-9_]", "_");
+        if (!enabled || code.trim().isEmpty()) return;
+
+        sb.append("try{if(!window.__ma2z_p_").append(id).append("){")
+          .append("window.__ma2z_p_").append(id).append("=true;\n")
+          .append(code)
+          .append("\n}}catch(e){console.log('PatchErr',e);}\n");
     }
 
     private void setupCrashCatcher() {
@@ -277,6 +418,12 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             }
 
             @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                injectCachedAppPatches();
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
                 if (url.contains("moviea2z.infinityfreeapp.com") || url.contains("cpapi.devzar.dpdns.org")) {
@@ -382,7 +529,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "2.0";
+            return "2.1";
         }
 
         @JavascriptInterface
@@ -424,6 +571,11 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         @JavascriptInterface
         public void openDownloads() {
             runOnUiThread(() -> bottomNav.setSelectedItemId(R.id.nav_downloads));
+        }
+
+        @JavascriptInterface
+        public void refreshAppPatches() {
+            fetchRemoteAppPatches();
         }
     }
 }
