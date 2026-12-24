@@ -3,11 +3,13 @@ package com.moviea2z.app;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -22,6 +24,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -55,9 +58,11 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setupCrashCatcher();
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        showLastCrashIfAny();
         requestNotifPermissionIfNeeded();
         repo = DownloadRepository.getInstance(this);
 
@@ -85,6 +90,32 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         repo.addListener(this);
         refreshDownloadsUI();
         webView.loadUrl(SITE_URL);
+    }
+
+    private void setupCrashCatcher() {
+        Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try {
+                SharedPreferences sp = getSharedPreferences("ma2z_crash", MODE_PRIVATE);
+                sp.edit().putString("trace", Log.getStackTraceString(e)).apply();
+            } catch (Throwable ignored) {
+            }
+            if (prev != null) prev.uncaughtException(t, e);
+        });
+    }
+
+    private void showLastCrashIfAny() {
+        SharedPreferences sp = getSharedPreferences("ma2z_crash", MODE_PRIVATE);
+        String trace = sp.getString("trace", "");
+        if (trace != null && !trace.isEmpty()) {
+            sp.edit().remove("trace").apply();
+            String shortTrace = trace.length() > 900 ? trace.substring(0, 900) : trace;
+            new AlertDialog.Builder(this)
+                    .setTitle("Last Error Info")
+                    .setMessage(shortTrace)
+                    .setPositiveButton("OK", null)
+                    .show();
+        }
     }
 
     private void requestNotifPermissionIfNeeded() {
@@ -148,6 +179,39 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         rvDownloads.setAdapter(adapter);
     }
 
+    private boolean isDirectDownloadUrl(String url) {
+        if (url == null) return false;
+        String u = url.toLowerCase();
+        return u.contains(".mp4") || u.contains(".mkv") || u.contains("hakunaymatata")
+                || u.contains("/play") || u.contains("proxy.php") || u.contains("download=");
+    }
+
+    private void grabPageMetaAndDownload(String url) {
+        String js = "(function(){var t='';var p='';" +
+                "var h=document.querySelector('h1,.movie-title,.watch-title');if(h)t=h.textContent.trim();" +
+                "if(!t){var mt=document.querySelector('meta[property=\"og:title\"]');if(mt)t=mt.content;}" +
+                "if(!t)t=document.title;" +
+                "var mi=document.querySelector('meta[property=\"og:image\"]');if(mi)p=mi.content;" +
+                "if(!p){var im=document.querySelector('.poster img,.movie-poster img,img');if(im)p=im.src;}" +
+                "return JSON.stringify({t:t,p:p});})();";
+
+        webView.evaluateJavascript(js, value -> {
+            String title = webView.getTitle();
+            String poster = "";
+            try {
+                if (value != null && value.startsWith("\"")) {
+                    String unescaped = new JSONObject("{\"v\":" + value + "}").getString("v");
+                    JSONObject info = new JSONObject(unescaped);
+                    if (!info.optString("t").isEmpty()) title = info.optString("t");
+                    poster = info.optString("p", "");
+                }
+            } catch (Exception ignored) {
+            }
+            repo.enqueueSingle(url, title, poster, "");
+            Toast.makeText(this, "Downloading: " + title, Toast.LENGTH_SHORT).show();
+        });
+    }
+
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private void setupWebView() {
         CookieManager.getInstance().setAcceptCookie(true);
@@ -185,7 +249,15 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
                 if (url.contains("moviea2z.infinityfreeapp.com") || url.contains("cpapi.devzar.dpdns.org")) {
+                    if (isDirectDownloadUrl(url) && !url.contains("watch=")) {
+                        grabPageMetaAndDownload(url);
+                        return true;
+                    }
                     return false;
+                }
+                if (isDirectDownloadUrl(url)) {
+                    grabPageMetaAndDownload(url);
+                    return true;
                 }
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
@@ -195,31 +267,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             }
         });
 
-        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
-            String js = "(function(){var t='';var p='';" +
-                    "var h=document.querySelector('h1,.movie-title');if(h)t=h.textContent.trim();" +
-                    "if(!t){var mt=document.querySelector('meta[property=\"og:title\"]');if(mt)t=mt.content;}" +
-                    "if(!t)t=document.title;" +
-                    "var mi=document.querySelector('meta[property=\"og:image\"]');if(mi)p=mi.content;" +
-                    "if(!p){var im=document.querySelector('.poster img,.movie-poster img,img');if(im)p=im.src;}" +
-                    "return JSON.stringify({t:t,p:p});})();";
-
-            webView.evaluateJavascript(js, value -> {
-                String title = webView.getTitle();
-                String poster = "";
-                try {
-                    if (value != null && value.startsWith("\"")) {
-                        String unescaped = new JSONObject("{\"v\":" + value + "}").getString("v");
-                        JSONObject info = new JSONObject(unescaped);
-                        if (!info.optString("t").isEmpty()) title = info.optString("t");
-                        poster = info.optString("p", "");
-                    }
-                } catch (Exception ignored) {
-                }
-                repo.enqueueSingle(url, title, poster, "");
-                Toast.makeText(this, "Downloading: " + title, Toast.LENGTH_SHORT).show();
-            });
-        });
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) ->
+                grabPageMetaAndDownload(url));
     }
 
     private void setupNavigation() {
