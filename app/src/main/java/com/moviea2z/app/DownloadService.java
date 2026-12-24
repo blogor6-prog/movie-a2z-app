@@ -9,9 +9,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.webkit.CookieManager;
+import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -41,6 +44,7 @@ public class DownloadService extends Service {
     private OkHttpClient client;
     private PowerManager.WakeLock wakeLock;
     private NotificationManager notifManager;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     public static void requestPause(String itemId) {
         pauseRequestedId = itemId != null ? itemId : "";
@@ -62,12 +66,16 @@ public class DownloadService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startInForeground("Preparing download...", 0, true);
+        startInForegroundSafe("Preparing download...", 0, true);
         if (!isLoopRunning) {
             isLoopRunning = true;
             executor.execute(this::processQueue);
         }
         return START_STICKY;
+    }
+
+    private void showToast(String msg) {
+        mainHandler.post(() -> Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_LONG).show());
     }
 
     private void processQueue() {
@@ -87,7 +95,7 @@ public class DownloadService extends Service {
                 boolean doneOrPaused = false;
                 for (int attempt = 0; attempt < 3; attempt++) {
                     int result = downloadWithResume(repo, item);
-                    if (result == 1 || result == 2) { // 1=completed, 2=paused/deleted
+                    if (result == 1 || result == 2 || result == 3) {
                         doneOrPaused = true;
                         break;
                     }
@@ -107,121 +115,133 @@ public class DownloadService extends Service {
                     repo.notifyListeners();
                 }
             }
+        } catch (Throwable t) {
+            showToast("Download error: " + t.getMessage());
         } finally {
             isLoopRunning = false;
             releaseWakeLock();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE);
-            } else {
-                stopForeground(true);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                } else {
+                    stopForeground(true);
+                }
+            } catch (Throwable ignored) {
             }
             stopSelf();
         }
     }
 
-    // Returns: 1 = completed, 2 = paused/cancelled, 0 = failed (retryable)
     private int downloadWithResume(DownloadRepository repo, DownloadItem item) {
-        File outFile = new File(item.filePath);
-        if (outFile.getParentFile() != null && !outFile.getParentFile().exists()) {
-            outFile.getParentFile().mkdirs();
-        }
-
-        long existingBytes = outFile.exists() ? outFile.length() : 0L;
-
-        String cookies = "";
         try {
-            cookies = CookieManager.getInstance().getCookie(item.url);
-        } catch (Exception ignored) {
-        }
-
-        Request.Builder reqBuilder = new Request.Builder()
-                .url(item.url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36")
-                .header("Referer", "https://moviea2z.infinityfreeapp.com/");
-
-        if (cookies != null && !cookies.isEmpty()) {
-            reqBuilder.header("Cookie", cookies);
-        }
-        if (existingBytes > 0) {
-            reqBuilder.header("Range", "bytes=" + existingBytes + "-");
-        }
-
-        try (Response response = client.newCall(reqBuilder.build()).execute()) {
-            int code = response.code();
-
-            if (code == 416 && existingBytes > 0) {
-                // Range invalid: reset file and retry cleanly
-                outFile.delete();
-                item.downloadedBytes = 0;
-                item.progress = 0;
-                return 0;
+            if (item.url == null || (!item.url.startsWith("http://") && !item.url.startsWith("https://"))) {
+                item.status = DownloadItem.STATUS_FAILED;
+                repo.saveItems();
+                repo.notifyListeners();
+                showToast("Unsupported link: " + item.url);
+                return 3;
             }
 
-            if (!response.isSuccessful() || response.body() == null) {
-                return 0;
+            File outFile = new File(item.filePath);
+            if (outFile.getParentFile() != null && !outFile.getParentFile().exists()) {
+                outFile.getParentFile().mkdirs();
             }
 
-            boolean isPartial = (code == 206);
-            ResponseBody body = response.body();
-            long bodyLen = body.contentLength();
+            long existingBytes = outFile.exists() ? outFile.length() : 0L;
 
-            long startOffset = isPartial ? existingBytes : 0L;
-            if (!isPartial && existingBytes > 0) {
-                outFile.delete();
-            }
+            Request.Builder reqBuilder = new Request.Builder()
+                    .url(item.url)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36")
+                    .header("Referer", "https://moviea2z.infinityfreeapp.com/");
 
-            long total = bodyLen > 0 ? (startOffset + bodyLen) : item.totalBytes;
-            if (total > 0) item.totalBytes = total;
-
-            try (InputStream is = body.byteStream();
-                 BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(outFile, isPartial), 64 * 1024)) {
-
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                long downloaded = startOffset;
-                long lastUiUpdate = 0;
-
-                while ((read = is.read(buffer)) != -1) {
-                    if (item.id.equals(pauseRequestedId) || !DownloadItem.STATUS_DOWNLOADING.equals(item.status)) {
-                        bos.flush();
-                        item.downloadedBytes = downloaded;
-                        if (item.totalBytes > 0) {
-                            item.progress = (int) ((downloaded * 100L) / item.totalBytes);
-                        }
-                        item.status = DownloadItem.STATUS_PAUSED;
-                        repo.saveItems();
-                        repo.notifyListeners();
-                        return 2;
-                    }
-
-                    bos.write(buffer, 0, read);
-                    downloaded += read;
-                    item.downloadedBytes = downloaded;
-
-                    if (item.totalBytes > 0) {
-                        item.progress = (int) Math.min(100, (downloaded * 100L) / item.totalBytes);
-                    }
-
-                    long now = System.currentTimeMillis();
-                    if (now - lastUiUpdate > 450) {
-                        lastUiUpdate = now;
-                        repo.notifyListeners();
-                        updateNotification(item.getDisplayTitle(), item.progress, item.totalBytes <= 0);
-                    }
+            try {
+                String cookies = CookieManager.getInstance().getCookie(item.url);
+                if (cookies != null && !cookies.isEmpty()) {
+                    reqBuilder.header("Cookie", cookies);
                 }
-                bos.flush();
+            } catch (Throwable ignored) {
             }
 
-            item.status = DownloadItem.STATUS_COMPLETED;
-            item.progress = 100;
-            item.downloadedBytes = outFile.length();
-            if (item.totalBytes <= 0) item.totalBytes = outFile.length();
-            repo.saveItems();
-            repo.notifyListeners();
-            return 1;
+            if (existingBytes > 0) {
+                reqBuilder.header("Range", "bytes=" + existingBytes + "-");
+            }
 
-        } catch (Exception e) {
-            item.downloadedBytes = outFile.exists() ? outFile.length() : 0L;
+            try (Response response = client.newCall(reqBuilder.build()).execute()) {
+                int code = response.code();
+
+                if (code == 416 && existingBytes > 0) {
+                    outFile.delete();
+                    item.downloadedBytes = 0;
+                    item.progress = 0;
+                    return 0;
+                }
+
+                if (!response.isSuccessful() || response.body() == null) {
+                    return 0;
+                }
+
+                boolean isPartial = (code == 206);
+                ResponseBody body = response.body();
+                long bodyLen = body.contentLength();
+
+                long startOffset = isPartial ? existingBytes : 0L;
+                if (!isPartial && existingBytes > 0) {
+                    outFile.delete();
+                }
+
+                long total = bodyLen > 0 ? (startOffset + bodyLen) : item.totalBytes;
+                if (total > 0) item.totalBytes = total;
+
+                try (InputStream is = body.byteStream();
+                     BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(outFile, isPartial), 64 * 1024)) {
+
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    long downloaded = startOffset;
+                    long lastUiUpdate = 0;
+
+                    while ((read = is.read(buffer)) != -1) {
+                        if (item.id.equals(pauseRequestedId) || !DownloadItem.STATUS_DOWNLOADING.equals(item.status)) {
+                            bos.flush();
+                            item.downloadedBytes = downloaded;
+                            if (item.totalBytes > 0) {
+                                item.progress = (int) ((downloaded * 100L) / item.totalBytes);
+                            }
+                            item.status = DownloadItem.STATUS_PAUSED;
+                            repo.saveItems();
+                            repo.notifyListeners();
+                            return 2;
+                        }
+
+                        bos.write(buffer, 0, read);
+                        downloaded += read;
+                        item.downloadedBytes = downloaded;
+
+                        if (item.totalBytes > 0) {
+                            item.progress = (int) Math.min(100, (downloaded * 100L) / item.totalBytes);
+                        }
+
+                        long now = System.currentTimeMillis();
+                        if (now - lastUiUpdate > 450) {
+                            lastUiUpdate = now;
+                            repo.notifyListeners();
+                            updateNotification(item.getDisplayTitle(), item.progress, item.totalBytes <= 0);
+                        }
+                    }
+                    bos.flush();
+                }
+
+                item.status = DownloadItem.STATUS_COMPLETED;
+                item.progress = 100;
+                item.downloadedBytes = outFile.length();
+                if (item.totalBytes <= 0) item.totalBytes = outFile.length();
+                repo.saveItems();
+                repo.notifyListeners();
+                return 1;
+            }
+        } catch (Throwable e) {
+            File f = new File(item.filePath);
+            item.downloadedBytes = f.exists() ? f.length() : 0L;
             repo.saveItems();
             repo.notifyListeners();
             return 0;
@@ -229,14 +249,17 @@ public class DownloadService extends Service {
     }
 
     private void createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID,
-                    "MOVIE A2Z Downloads",
-                    NotificationManager.IMPORTANCE_LOW
-            );
-            ch.setDescription("Background video downloads");
-            if (notifManager != null) notifManager.createNotificationChannel(ch);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(
+                        CHANNEL_ID,
+                        "MOVIE A2Z Downloads",
+                        NotificationManager.IMPORTANCE_LOW
+                );
+                ch.setDescription("Background video downloads");
+                if (notifManager != null) notifManager.createNotificationChannel(ch);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -256,18 +279,25 @@ public class DownloadService extends Service {
                 .build();
     }
 
-    private void startInForeground(String title, int progress, boolean indeterminate) {
-        Notification notif = buildNotification(title, progress, indeterminate);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } else {
-            startForeground(NOTIF_ID, notif);
+    private void startInForegroundSafe(String title, int progress, boolean indeterminate) {
+        try {
+            Notification notif = buildNotification(title, progress, indeterminate);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(NOTIF_ID, notif);
+            }
+        } catch (Throwable t) {
+            showToast("Service error: " + t.getMessage());
         }
     }
 
     private void updateNotification(String title, int progress, boolean indeterminate) {
-        if (notifManager != null) {
-            notifManager.notify(NOTIF_ID, buildNotification(title, progress, indeterminate));
+        try {
+            if (notifManager != null) {
+                notifManager.notify(NOTIF_ID, buildNotification(title, progress, indeterminate));
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -278,14 +308,14 @@ public class DownloadService extends Service {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MovieA2Z::DownloadWakeLock");
                 wakeLock.acquire(60 * 60 * 1000L);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
     private void releaseWakeLock() {
         try {
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
