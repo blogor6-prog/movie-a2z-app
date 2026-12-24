@@ -187,28 +187,59 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     }
 
     private void grabPageMetaAndDownload(String url) {
-        String js = "(function(){var t='';var p='';" +
-                "var h=document.querySelector('h1,.movie-title,.watch-title');if(h)t=h.textContent.trim();" +
-                "if(!t){var mt=document.querySelector('meta[property=\"og:title\"]');if(mt)t=mt.content;}" +
+        String js = "(function(){" +
+                "function isVis(el){if(!el)return false;var s=getComputedStyle(el);if(s.display==='none'||s.visibility==='hidden'||s.opacity==='0')return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}" +
+                "var t='';var p='';" +
+                "var scopes=document.querySelectorAll('[id*=\"detail\"],[class*=\"detail\"],[id*=\"watch\"],[class*=\"watch\"],[class*=\"modal\"],[class*=\"sheet\"],main,body');" +
+                "var scope=document.body;" +
+                "for(var i=scopes.length-1;i>=0;i--){if(isVis(scopes[i])&&scopes[i].querySelector('h1,h2,.movie-title,.title')){scope=scopes[i];break;}}" +
+                "var hs=scope.querySelectorAll('h1,h2,.movie-title,.watch-title,[data-movie-title]');" +
+                "for(var i=0;i<hs.length;i++){if(isVis(hs[i])){var txt=(hs[i].getAttribute('data-movie-title')||hs[i].textContent||'').trim();if(txt&&txt.toLowerCase().indexOf('movie a2z')===-1&&txt.length<120){t=txt;break;}}}" +
+                "if(!t){try{var slug=new URLSearchParams(location.search).get('watch')||'';if(slug)t=slug.replace(/[-_]+/g,' ').replace(/\\b\\w/g,function(c){return c.toUpperCase();});}catch(e){}}" +
                 "if(!t)t=document.title;" +
-                "var mi=document.querySelector('meta[property=\"og:image\"]');if(mi)p=mi.content;" +
-                "if(!p){var im=document.querySelector('.poster img,.movie-poster img,img');if(im)p=im.src;}" +
-                "return JSON.stringify({t:t,p:p});})();";
+                "var imgs=scope.querySelectorAll('img');" +
+                "for(var j=0;j<imgs.length;j++){if(isVis(imgs[j])){var r=imgs[j].getBoundingClientRect();var src=imgs[j].currentSrc||imgs[j].src||'';if(src&&r.width>=55&&r.height>=70&&src.toLowerCase().indexOf('logo')===-1&&src.indexOf('data:')!==0){p=src;break;}}}" +
+                "if(!p){var mi=document.querySelector('meta[property=\"og:image\"]');if(mi)p=mi.content||'';}" +
+                "var season=1,episode=0,seriesId='',seriesTitle=t;" +
+                "var epEl=scope.querySelector('.ep-btn.active,.episode-btn.active,[data-episode].active,.active[data-ep]');" +
+                "var epTxt=epEl?(epEl.textContent||''):'';" +
+                "var ms=(epTxt+' '+t).match(/(?:S|Season)\\s*0*(\\d+)/i);" +
+                "var me=(epTxt+' '+t).match(/(?:E|Ep|Episode)\\s*0*(\\d+)/i);" +
+                "if(ms)season=parseInt(ms[1],10)||1;" +
+                "if(me)episode=parseInt(me[1],10)||0;" +
+                "if(episode>0){var sl='';try{sl=new URLSearchParams(location.search).get('watch')||'';}catch(e){}seriesId=sl||t.toLowerCase().replace(/[^a-z0-9]/g,'');}" +
+                "return JSON.stringify({t:t,p:p,sid:seriesId,st:seriesTitle,s:season,e:episode});" +
+                "})();";
 
         webView.evaluateJavascript(js, value -> {
             String title = webView.getTitle();
             String poster = "";
+            String seriesId = "";
+            String seriesTitle = "";
+            int season = 1;
+            int episode = 0;
+
             try {
                 if (value != null && value.startsWith("\"")) {
                     String unescaped = new JSONObject("{\"v\":" + value + "}").getString("v");
                     JSONObject info = new JSONObject(unescaped);
                     if (!info.optString("t").isEmpty()) title = info.optString("t");
                     poster = info.optString("p", "");
+                    seriesId = info.optString("sid", "");
+                    seriesTitle = info.optString("st", title);
+                    season = info.optInt("s", 1);
+                    episode = info.optInt("e", 0);
                 }
             } catch (Exception ignored) {
             }
-            repo.enqueueSingle(url, title, poster, "");
-            Toast.makeText(this, "Downloading: " + title, Toast.LENGTH_SHORT).show();
+
+            if (episode > 0 && !seriesId.isEmpty()) {
+                repo.enqueueEpisode(url, "Episode " + episode, poster, "", seriesId, seriesTitle, season, episode);
+                Toast.makeText(this, "Queued: " + seriesTitle + " S" + season + "E" + episode, Toast.LENGTH_SHORT).show();
+            } else {
+                repo.enqueueSingle(url, title, poster, "");
+                Toast.makeText(this, "Downloading: " + title, Toast.LENGTH_SHORT).show();
+            }
         });
     }
 
@@ -358,7 +389,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         public void playVideo(String url, String title, String posterUrl, String slug) {
             runOnUiThread(() -> {
                 Intent intent = new Intent(MainActivity.this, PlayerActivity.class);
-                intent.putExtra(PlayerActivity.EXTRA_URL, url);
+                intent.putExtra(PlayerActivity.EXTRA_URL, DownloadRepository.normalizeUrl(url));
                 intent.putExtra(PlayerActivity.EXTRA_TITLE, title);
                 intent.putExtra(PlayerActivity.EXTRA_IS_OFFLINE, false);
                 startActivity(intent);
