@@ -16,6 +16,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -92,6 +93,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private boolean noticeShown = false;
     private int lastPromptedUpdateVer = 0;
     private boolean offlineDialogShown = false;
+    private volatile boolean blockSwipeRefresh = false;
+    private volatile boolean touchInPlayerZone = false;
 
     private View customView = null;
     private WebChromeClient.CustomViewCallback customViewCallback = null;
@@ -195,7 +198,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private void setupSwipeRefresh() {
         swipeRefresh.setColorSchemeColors(0xFFE50914);
         swipeRefresh.setProgressBackgroundColorSchemeColor(0xFF181820);
-        swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView.canScrollVertically(-1));
+        swipeRefresh.setOnChildScrollUpCallback((parent, child) ->
+                touchInPlayerZone || blockSwipeRefresh || webView.canScrollVertically(-1));
         swipeRefresh.setOnRefreshListener(() -> {
             offlineDialogShown = false;
             fetchRemoteAppPatches(true);
@@ -290,38 +294,52 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         }
     }
 
-    private void injectClickTracker() {
-        String tracker = "(function(){if(window.__ma2zClickTrack)return;window.__ma2zClickTrack=true;" +
+    private void injectSmartHelper() {
+        String helper = "(function(){if(window.__ma2zSmartHelp)return;window.__ma2zSmartHelp=true;" +
+                "if(typeof window.openDetail==='function'&&!window.__ma2zOrigOD){" +
+                "  window.__ma2zOrigOD=window.openDetail;" +
+                "  window.openDetail=function(it,ap,fp){" +
+                "    if(it&&String(it.title||'').trim().toLowerCase()==='loading...')it=Object.assign({},it,{title:''});" +
+                "    return window.__ma2zOrigOD.call(this,it,ap,fp);" +
+                "  };" +
+                "}" +
+                "document.addEventListener('touchstart',function(e){" +
+                "  var inP=e.target&&e.target.closest&&e.target.closest('#custom-player,#stage-box,#vid-gesture-layer');" +
+                "  if(window.MA2ZApp&&window.MA2ZApp.setSwipeLock)window.MA2ZApp.setSwipeLock(!!inP);" +
+                "},{passive:true});" +
+                "document.addEventListener('touchend',function(){" +
+                "  if(window.MA2ZApp&&window.MA2ZApp.setSwipeLock)window.MA2ZApp.setSwipeLock(false);" +
+                "},{passive:true});" +
                 "document.addEventListener('click',function(e){" +
-                "window.__ma2zLastClickEl=e.target;window.__ma2zLastClickTs=Date.now();" +
-                "var el=e.target;" +
-                "if(el&&el.closest&&el.closest('#detail-view'))return;" +
-                "while(el&&el!==document.body){" +
-                "  if(el.closest&&el.closest('[class*=\"episode\"],[id*=\"episode\"],[class*=\"ep-\"],[class*=\"hero\"],#hero')){el=el.parentElement;continue;}" +
-                "  var r=el.getBoundingClientRect();" +
-                "  if(r.width>50&&r.width<350&&r.height>70&&r.height<540){" +
-                "    var im=el.querySelector('img');" +
-                "    if(im&&!im.classList.contains('w-20')){" +
-                "      var src=im.currentSrc||im.src||'';" +
-                "      if(src&&src.indexOf('data:')!==0&&src.toLowerCase().indexOf('logo')===-1){" +
-                "        var ct=(el.getAttribute('data-title')||im.alt||'').trim();" +
-                "        if(!ct||ct.toLowerCase().indexOf('loading')!==-1){" +
-                "          var ns=el.querySelectorAll('h1,h2,h3,h4,p,.title,.name,span,div');" +
-                "          for(var i=0;i<ns.length;i++){var tx=(ns[i].textContent||'').trim();var lw=tx.toLowerCase();" +
-                "            if(tx.length>=2&&tx.length<70&&lw.indexOf('loading')===-1&&!/^(hd|4k|dub|sub|new|cam)$/i.test(lw)){ct=tx;break;}}" +
+                "  window.__ma2zLastClickEl=e.target;window.__ma2zLastClickTs=Date.now();" +
+                "  var el=e.target;" +
+                "  if(el&&el.closest&&el.closest('#detail-view'))return;" +
+                "  while(el&&el!==document.body){" +
+                "    if(el.closest&&el.closest('[class*=\"episode\"],[id*=\"episode\"],[class*=\"ep-\"],[class*=\"hero\"],#hero')){el=el.parentElement;continue;}" +
+                "    var r=el.getBoundingClientRect();" +
+                "    if(r.width>50&&r.width<350&&r.height>70&&r.height<540){" +
+                "      var im=el.querySelector('img');" +
+                "      if(im&&!im.classList.contains('w-20')){" +
+                "        var src=im.currentSrc||im.src||'';" +
+                "        if(src&&src.indexOf('data:')!==0&&src.toLowerCase().indexOf('logo')===-1){" +
+                "          var ct=(el.getAttribute('data-title')||im.alt||'').trim();" +
+                "          if(!ct||ct.toLowerCase().indexOf('loading')!==-1){" +
+                "            var ns=el.querySelectorAll('h1,h2,h3,h4,p,.title,.name,span,div');" +
+                "            for(var i=0;i<ns.length;i++){var tx=(ns[i].textContent||'').trim();var lw=tx.toLowerCase();" +
+                "              if(tx.length>=2&&tx.length<70&&lw.indexOf('loading')===-1&&!/^(hd|4k|dub|sub|new|cam)$/i.test(lw)){ct=tx;break;}}" +
+                "          }" +
+                "          window.__ma2zCardMeta={t:(ct&&ct.toLowerCase().indexOf('loading')===-1)?ct:'',p:src,ts:Date.now()};break;" +
                 "        }" +
-                "        window.__ma2zCardMeta={t:(ct&&ct.toLowerCase().indexOf('loading')===-1)?ct:'',p:src,ts:Date.now()};break;" +
                 "      }" +
                 "    }" +
+                "    el=el.parentElement;" +
                 "  }" +
-                "  el=el.parentElement;" +
-                "}" +
                 "},true);})();";
-        webView.evaluateJavascript(tracker, null);
+        webView.evaluateJavascript(helper, null);
     }
 
     private void injectCachedAppPatches() {
-        injectClickTracker();
+        injectSmartHelper();
         try {
             SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
             String raw = sp.getString("raw_json", "");
@@ -527,7 +545,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 "var me=epTxt.match(/(?:E|Ep|Episode)\\s*0*(\\d+)/i);" +
                 "if(ms)season=parseInt(ms[1],10)||1;" +
                 "if(me)episode=parseInt(me[1],10)||0;" +
-                "var baseTitle=t.replace(/\\s+S0*\\d+\\b/i,'').trim()||t;" +
+                "var baseTitle=t.replace(/\\s*[\\[(](?:hindi|english|bengali|tamil|telugu|dubbed|sub|dual\\s*audio)[^\\])]*[\\])]/gi,'').replace(/\\s*[-:|\\u2013]?\\s*(?:Season|Se|S)\\s*0*\\d+\\b/gi,'').trim()||t;" +
                 "var seriesId=episode>0?baseTitle.toLowerCase().replace(/[^a-z0-9]/g,''):'';" +
                 "return JSON.stringify({t:t,p:p,slug:slug,sid:seriesId,st:baseTitle,s:season,e:episode});" +
                 "})();";
@@ -593,7 +611,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         }
     }
 
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface", "ClickableViewAccessibility"})
     private void setupWebView() {
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
@@ -607,6 +625,18 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         settings.setUserAgentString("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36");
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+
+        final float playerTouchZonePx = 280f * getResources().getDisplayMetrics().density;
+        webView.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                String curUrl = webView.getUrl();
+                touchInPlayerZone = (curUrl != null && curUrl.contains("watch=") && event.getY() <= playerTouchZonePx);
+            } else if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
+                touchInPlayerZone = false;
+                blockSwipeRefresh = false;
+            }
+            return false;
+        });
 
         webView.addJavascriptInterface(new WebAppBridge(), "MA2ZApp");
 
@@ -852,6 +882,11 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         @JavascriptInterface
         public String getAppVersion() {
             return "2.8";
+        }
+
+        @JavascriptInterface
+        public void setSwipeLock(boolean lock) {
+            blockSwipeRefresh = lock;
         }
 
         @JavascriptInterface
