@@ -15,8 +15,11 @@ import com.bumptech.glide.Glide;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public class DownloadsAdapter extends RecyclerView.Adapter<DownloadsAdapter.VH> {
 
@@ -72,15 +75,26 @@ public class DownloadsAdapter extends RecyclerView.Adapter<DownloadsAdapter.VH> 
     }
 
     private void bindSeries(VH h, DownloadRepository.DisplayRow row) {
+        int totalEps = row.episodes.size();
+        Set<Integer> seasons = new LinkedHashSet<>();
+        for (DownloadItem ep : row.episodes) seasons.add(ep.season > 0 ? ep.season : 1);
+        List<Integer> sList = new ArrayList<>(seasons);
+        Collections.sort(sList);
+
+        StringBuilder sLabel = new StringBuilder();
+        for (int i = 0; i < sList.size(); i++) {
+            if (i > 0) sLabel.append(", ");
+            sLabel.append("S").append(sList.get(i));
+        }
+
         h.tvBadge.setVisibility(View.VISIBLE);
-        h.tvBadge.setText(row.episodes.size() + " EP");
+        h.tvBadge.setText(totalEps + " EP");
         h.tvTitle.setText(row.seriesTitle);
 
         loadPoster(h.ivPoster, row.posterUrl);
 
-        int totalEps = row.episodes.size();
         if (row.activeCount > 0) {
-            h.tvStatus.setText(row.completedCount + "/" + totalEps + " Offline • Downloading...");
+            h.tvStatus.setText(row.completedCount + "/" + totalEps + " Episodes (" + sLabel + ") • Downloading...");
             h.tvStatus.setTextColor(0xFFFFD54F);
             h.progressBar.setVisibility(View.VISIBLE);
             int overall = totalEps > 0 ? (row.completedCount * 100) / totalEps : 0;
@@ -88,7 +102,7 @@ public class DownloadsAdapter extends RecyclerView.Adapter<DownloadsAdapter.VH> 
             h.progressBar.setProgress(overall);
         } else {
             h.progressBar.setVisibility(View.GONE);
-            h.tvStatus.setText(row.completedCount + "/" + totalEps + " Offline • " + formatSize(row.downloadedBytes));
+            h.tvStatus.setText(totalEps + " Episodes (" + sLabel + ") • " + formatSize(row.downloadedBytes));
             h.tvStatus.setTextColor(row.completedCount == totalEps ? 0xFF4CAF50 : 0xFFAAAAAA);
         }
 
@@ -182,6 +196,7 @@ public class DownloadsAdapter extends RecyclerView.Adapter<DownloadsAdapter.VH> 
         if (url != null && !url.isEmpty()) {
             Glide.with(iv.getContext()).load(url).centerCrop().into(iv);
         } else {
+            Glide.with(iv.getContext()).clear(iv);
             iv.setImageDrawable(null);
         }
     }
