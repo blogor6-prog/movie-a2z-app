@@ -19,6 +19,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class DownloadRepository {
 
@@ -74,6 +76,31 @@ public class DownloadRepository {
         if (u.startsWith("/")) return BASE_URL + u;
         if (!u.contains("://")) return BASE_URL + "/" + u;
         return u;
+    }
+
+    private static String cleanSeriesBaseTitle(String raw) {
+        if (raw == null) return "";
+        String s = raw.replaceAll("(?i)\\s*by\\s+cine-pulse\\.cyou\\b", "")
+                .replaceAll("(?i)\\s*[\\[(](?:hindi|english|bengali|tamil|telugu|dubbed|sub|dual\\s*audio|cam|hd|4k)[^\\])]*[\\])]", "")
+                .replaceAll("(?i)\\s*[-:|\\u2013]?\\s*(?:Season|Se|S)\\s*0*\\d+\\b", "")
+                .replaceAll("(?i)\\s*[-:|\\u2013]?\\s*(?:Episode|Ep|E)\\s*0*\\d+\\b", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return s.isEmpty() ? raw.trim() : s;
+    }
+
+    private static int detectSeasonNumber(String text, int fallback) {
+        if (text != null) {
+            Matcher m = Pattern.compile("(?i)\\b(?:Season|Se|S)\\s*0*(\\d+)\\b").matcher(text);
+            if (m.find()) {
+                try {
+                    int val = Integer.parseInt(m.group(1));
+                    if (val > 0) return val;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return fallback > 0 ? fallback : 1;
     }
 
     public synchronized List<DownloadItem> getItems() {
@@ -149,6 +176,26 @@ public class DownloadRepository {
             return;
         }
 
+        String rawCleanTitle = (title == null ? "" : title.replaceAll("(?i)\\s*by\\s+cine-pulse\\.cyou\\b", "").trim());
+        String rawCleanSeries = (seriesTitle == null ? "" : seriesTitle.replaceAll("(?i)\\s*by\\s+cine-pulse\\.cyou\\b", "").trim());
+
+        boolean hasSeasonTag = Pattern.compile("(?i)\\b(?:Season|Se|S)\\s*0*\\d+\\b").matcher(rawCleanTitle + " " + rawCleanSeries).find();
+        int finalSeason = detectSeasonNumber(rawCleanSeries + " " + rawCleanTitle, season);
+        int finalEp = episode;
+
+        if ((seriesId != null && !seriesId.trim().isEmpty()) || finalEp > 0 || hasSeasonTag) {
+            if (finalEp <= 0) finalEp = 1;
+            String baseName = cleanSeriesBaseTitle(!rawCleanSeries.isEmpty() ? rawCleanSeries : rawCleanTitle);
+            seriesTitle = baseName;
+            seriesId = baseName.toLowerCase().replaceAll("[^a-z0-9]", "");
+            if (rawCleanTitle.isEmpty() || !rawCleanTitle.toLowerCase().contains("episode")) {
+                rawCleanTitle = "Episode " + finalEp;
+            }
+        } else {
+            seriesId = "";
+            seriesTitle = "";
+        }
+
         synchronized (this) {
             for (DownloadItem existing : items) {
                 if (url.equals(existing.url)) {
@@ -163,16 +210,16 @@ public class DownloadRepository {
                 }
             }
 
-            String cleanTitle = (title == null || title.trim().isEmpty())
+            String cleanTitle = rawCleanTitle.isEmpty()
                     ? "Video_" + System.currentTimeMillis()
-                    : title.trim();
-            File outFile = createTargetFile(cleanTitle);
+                    : rawCleanTitle;
+            File outFile = createTargetFile(seriesId.isEmpty() ? cleanTitle : (seriesTitle + "_S" + finalSeason + "E" + finalEp));
             String id = System.currentTimeMillis() + "_" + (int) (Math.random() * 1000);
 
             DownloadItem item = new DownloadItem(id, cleanTitle, url, posterUrl, slug,
-                    outFile.getAbsolutePath(), seriesId, seriesTitle, season, episode);
+                    outFile.getAbsolutePath(), seriesId, seriesTitle, finalSeason, finalEp);
 
-            if (seriesId != null && !seriesId.trim().isEmpty()) {
+            if (!seriesId.isEmpty()) {
                 items.add(item);
             } else {
                 items.add(0, item);
@@ -209,15 +256,16 @@ public class DownloadRepository {
                     String title = o.optString("title", "Episode " + (i + 1));
                     String poster = o.optString("posterUrl", "");
                     String slug = o.optString("slug", "");
-                    String seriesId = o.optString("seriesId", "");
-                    String seriesTitle = o.optString("seriesTitle", "");
-                    int season = o.optInt("season", 1);
+                    String rawSeriesTitle = o.optString("seriesTitle", "");
+                    String baseTitle = cleanSeriesBaseTitle(rawSeriesTitle.isEmpty() ? title : rawSeriesTitle);
+                    String seriesId = baseTitle.toLowerCase().replaceAll("[^a-z0-9]", "");
+                    int season = detectSeasonNumber(rawSeriesTitle + " " + title, o.optInt("season", 1));
                     int episode = o.optInt("episode", i + 1);
 
-                    File outFile = createTargetFile(seriesTitle + "_S" + season + "E" + episode);
+                    File outFile = createTargetFile(baseTitle + "_S" + season + "E" + episode);
                     String id = System.currentTimeMillis() + "_" + i;
                     DownloadItem item = new DownloadItem(id, title, url, poster, slug,
-                            outFile.getAbsolutePath(), seriesId, seriesTitle, season, episode);
+                            outFile.getAbsolutePath(), seriesId, baseTitle, season, episode);
                     items.add(item);
                 }
                 saveItems();
