@@ -3,6 +3,7 @@ package com.moviea2z.app;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
@@ -75,6 +76,7 @@ public class PlayerActivity extends AppCompatActivity {
     public static final String EXTRA_IS_OFFLINE = "extra_is_offline";
     public static final String EXTRA_ITEM_ID = "extra_item_id";
     private static final String API_BASE = "https://cpapi.devzar.dpdns.org/api/public/v1";
+    private static final String PREF_RESUME = "ma2z_resume_positions";
 
     private ExoPlayer player;
     private PlayerView playerView;
@@ -82,7 +84,7 @@ public class PlayerActivity extends AppCompatActivity {
     private ScrollView detailsScrollView;
     private View topBar;
     private TextView tvTitle, btnSpeed, tvGestureOsd;
-    private TextView tvMovieHeaderTitle, tvMovieMeta, tvResourcesSub;
+    private TextView tvMovieHeaderTitle, tvMovieMeta, tvResourcesSub, btnRefreshForYou;
     private ImageView ivMiniPoster;
     private View btnDetailsPill, btnDownloadMorePill;
     private View playerSeasonScroll, forYouSection;
@@ -111,6 +113,7 @@ public class PlayerActivity extends AppCompatActivity {
     private DownloadItem currentItem = null;
     private DownloadItem nextEpisodeItem = null;
     private int selectedSeason = 1;
+    private int forYouPage = 1;
 
     private final Handler osdHandler = new Handler(Looper.getMainLooper());
     private final Runnable hideOsdRunnable = () -> {
@@ -141,6 +144,7 @@ public class PlayerActivity extends AppCompatActivity {
         tvMovieHeaderTitle = findViewById(R.id.tvMovieHeaderTitle);
         tvMovieMeta = findViewById(R.id.tvMovieMeta);
         tvResourcesSub = findViewById(R.id.tvResourcesSub);
+        btnRefreshForYou = findViewById(R.id.btnRefreshForYou);
         ivMiniPoster = findViewById(R.id.ivMiniPoster);
         btnDetailsPill = findViewById(R.id.btnDetailsPill);
         btnDownloadMorePill = findViewById(R.id.btnDownloadMorePill);
@@ -172,10 +176,16 @@ public class PlayerActivity extends AppCompatActivity {
             }
         }
 
-        if (title != null && !title.isEmpty()) tvTitle.setText(title);
+        if (title != null && !title.isEmpty()) tvTitle.setText(cleanDisplayName(title));
 
         stylePill(btnDetailsPill, 0xFF1A1C24);
         stylePill(btnDownloadMorePill, 0xFF1A1C24);
+        stylePill(btnRefreshForYou, 0xFF181A24);
+
+        playerView.setShowPreviousButton(false);
+        playerView.setShowNextButton(false);
+        playerView.setShowRewindButton(false);
+        playerView.setShowFastForwardButton(false);
 
         btnBack.setOnClickListener(v -> handleBackAction());
         btnSpeed.setOnClickListener(v -> cycleSpeed());
@@ -186,6 +196,10 @@ public class PlayerActivity extends AppCompatActivity {
         btnNextEp.setOnClickListener(v -> playNextEpisode());
         btnDetailsPill.setOnClickListener(v -> showOfflineDetailsDialog());
         btnDownloadMorePill.setOnClickListener(v -> openDownloadMoreInMain());
+        btnRefreshForYou.setOnClickListener(v -> {
+            forYouPage = (forYouPage % 6) + 1;
+            loadForYouIfOnline(true);
+        });
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -203,7 +217,14 @@ public class PlayerActivity extends AppCompatActivity {
         refreshNextEpisodeButton();
         renderMovieBoxDetailsUI();
         applyLayoutForOrientation(getResources().getConfiguration().orientation);
-        loadForYouIfOnline();
+        loadForYouIfOnline(false);
+    }
+
+    private String cleanDisplayName(String s) {
+        if (s == null) return "";
+        return s.replaceAll("(?i)\\s*by\\s+cine-pulse\\.cyou\\b", "")
+                .replaceAll("\\s+", " ")
+                .trim();
     }
 
     private void handleBackAction() {
@@ -254,8 +275,8 @@ public class PlayerActivity extends AppCompatActivity {
         if (currentItem != null) {
             isSeries = currentItem.isSeriesEpisode();
             displayTitle = isSeries && !currentItem.seriesTitle.isEmpty()
-                    ? currentItem.seriesTitle
-                    : currentItem.title;
+                    ? cleanDisplayName(currentItem.seriesTitle)
+                    : cleanDisplayName(currentItem.title);
             poster = currentItem.posterUrl;
         }
 
@@ -272,7 +293,7 @@ public class PlayerActivity extends AppCompatActivity {
             Collections.sort(seasonList);
 
             tvMovieMeta.setText("📺 Series  |  Offline Ready  |  " + seasonList.size() + " season" + (seasonList.size() > 1 ? "s" : ""));
-            tvResourcesSub.setText(allEps.size() + " downloaded episode" + (allEps.size() > 1 ? "s" : ""));
+            tvResourcesSub.setText(allEps.size() + " episode" + (allEps.size() > 1 ? "s" : "") + " downloaded");
 
             renderSeasonTabs(seasonList, allEps);
             renderEpisodeCards(allEps);
@@ -303,7 +324,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         for (int s : seasons) {
             TextView pill = new TextView(this);
-            pill.setText(String.format(Locale.US, "S%02d", s));
+            pill.setText(String.format(Locale.US, "Season %d", s));
             pill.setTextSize(12.5f);
             pill.setPadding(padH, padV, padH, padV);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -428,9 +449,10 @@ public class PlayerActivity extends AppCompatActivity {
             Toast.makeText(this, "Episode is still downloading (" + ep.progress + "%)", Toast.LENGTH_SHORT).show();
             return;
         }
+        saveCurrentPosition();
         currentItem = ep;
         currentItemId = ep.id;
-        tvTitle.setText(ep.getDisplayTitle());
+        tvTitle.setText(cleanDisplayName(ep.getDisplayTitle()));
         loadMedia(ep.filePath, true);
         refreshNextEpisodeButton();
         renderMovieBoxDetailsUI();
@@ -467,11 +489,16 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private void loadForYouIfOnline() {
+    private void loadForYouIfOnline(boolean isManualRefresh) {
         if (!isOnline()) {
             forYouSection.setVisibility(View.GONE);
             return;
         }
+        if (isManualRefresh) {
+            btnRefreshForYou.setText("⏳ Loading new movies...");
+            btnRefreshForYou.setEnabled(false);
+        }
+
         String rawTitle = tvMovieHeaderTitle.getText().toString();
         String[] parts = rawTitle.replaceAll("[^a-zA-Z0-9\\s]", " ").trim().split("\\s+");
         String query = parts.length > 0 ? parts[0] : "";
@@ -479,32 +506,48 @@ public class PlayerActivity extends AppCompatActivity {
         netExecutor.execute(() -> {
             List<RecItem> recs = new ArrayList<>();
             try {
-                if (!query.isEmpty()) {
-                    String sUrl = API_BASE + "/search?q=" + Uri.encode(query) + "&page=1&per_page=12";
-                    recs.addAll(fetchRecList(sUrl, false));
+                if (forYouPage == 1 && !query.isEmpty()) {
+                    String sUrl = API_BASE + "/search?q=" + Uri.encode(query) + "&page=1&per_page=15";
+                    addUniqueRecs(recs, fetchRecList(sUrl, false));
                 }
-                if (recs.size() < 6) {
-                    List<RecItem> homeRecs = fetchRecList(API_BASE + "/home", true);
-                    for (RecItem hr : homeRecs) {
-                        boolean dup = false;
-                        for (RecItem ex : recs) {
-                            if (ex.slug.equals(hr.slug)) { dup = true; break; }
-                        }
-                        if (!dup) recs.add(hr);
-                    }
+                if (recs.size() < 12) {
+                    String mUrl = API_BASE + "/movies?page=" + forYouPage + "&sort=latest";
+                    addUniqueRecs(recs, fetchRecList(mUrl, false));
+                }
+                if (recs.size() < 12) {
+                    String tUrl = API_BASE + "/tv-series?page=" + forYouPage + "&sort=hottest";
+                    addUniqueRecs(recs, fetchRecList(tUrl, false));
+                }
+                if (recs.size() < 12) {
+                    addUniqueRecs(recs, fetchRecList(API_BASE + "/home", true));
                 }
             } catch (Throwable ignored) {
             }
 
             if (isDestroyed() || isFinishing()) return;
             runOnUiThread(() -> {
+                btnRefreshForYou.setText("🔄 Refresh new content");
+                btnRefreshForYou.setEnabled(true);
                 if (isDestroyed() || isFinishing() || recs.isEmpty()) {
-                    forYouSection.setVisibility(View.GONE);
+                    if (!isManualRefresh) forYouSection.setVisibility(View.GONE);
                     return;
                 }
-                renderForYouGrid(recs.subList(0, Math.min(9, recs.size())));
+                renderForYouGrid(recs.subList(0, Math.min(12, recs.size())));
             });
         });
+    }
+
+    private void addUniqueRecs(List<RecItem> target, List<RecItem> incoming) {
+        for (RecItem item : incoming) {
+            boolean dup = false;
+            for (RecItem ex : target) {
+                if (ex.slug.equals(item.slug)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) target.add(item);
+        }
     }
 
     private List<RecItem> fetchRecList(String url, boolean isHome) throws Exception {
@@ -534,7 +577,7 @@ public class PlayerActivity extends AppCompatActivity {
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
             if (o == null) continue;
-            String title = o.optString("name", o.optString("title", ""));
+            String title = cleanDisplayName(o.optString("name", o.optString("title", "")));
             String slug = o.optString("slug", o.optString("detail_path", ""));
             String poster = o.optString("poster_url", o.optString("poster", ""));
             if (poster.isEmpty() && o.optJSONObject("cover") != null) {
@@ -686,10 +729,23 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
+    private void saveCurrentPosition() {
+        if (player == null || currentItemId == null || currentItemId.isEmpty()) return;
+        long pos = player.getCurrentPosition();
+        long dur = player.getDuration();
+        if (pos > 3000 && (dur <= 0 || pos < dur - 5000)) {
+            getSharedPreferences(PREF_RESUME, MODE_PRIVATE).edit().putLong(currentItemId, pos).apply();
+        }
+    }
+
     private void loadMedia(String urlOrPath, boolean isOffline) {
         Uri uri = isOffline ? Uri.fromFile(new File(urlOrPath)) : Uri.parse(urlOrPath);
         player.setMediaItem(MediaItem.fromUri(uri));
         player.prepare();
+        if (currentItemId != null && !currentItemId.isEmpty()) {
+            long saved = getSharedPreferences(PREF_RESUME, MODE_PRIVATE).getLong(currentItemId, 0L);
+            if (saved > 3000) player.seekTo(saved);
+        }
         player.setPlayWhenReady(true);
     }
 
@@ -705,7 +761,7 @@ public class PlayerActivity extends AppCompatActivity {
     private void playNextEpisode() {
         if (nextEpisodeItem == null || player == null) return;
         switchToEpisode(nextEpisodeItem);
-        showOsd("Next: " + nextEpisodeItem.getDisplayTitle());
+        showOsd("Next: " + cleanDisplayName(nextEpisodeItem.getDisplayTitle()));
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -852,12 +908,14 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        saveCurrentPosition();
         super.onPause();
         if (player != null) player.pause();
     }
 
     @Override
     protected void onDestroy() {
+        saveCurrentPosition();
         osdHandler.removeCallbacksAndMessages(null);
         netExecutor.shutdownNow();
         super.onDestroy();
