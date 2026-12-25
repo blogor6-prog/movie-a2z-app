@@ -17,13 +17,8 @@
             android:id="@+id/playerView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            app:controller_show_timeout="2000"
             app:resize_mode="fit"
             app:show_buffering="never"
-            app:show_fastforward_button="false"
-            app:show_next_button="false"
-            app:show_previous_button="false"
-            app:show_rewind_button="false"
             app:use_controller="true" />
 
         <TextView
