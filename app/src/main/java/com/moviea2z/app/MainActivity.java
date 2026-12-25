@@ -4,9 +4,11 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -15,13 +17,17 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -62,7 +68,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private static final String DEFAULT_SITE_URL = "https://moviea2z.infinityfreeapp.com/";
     private static final String APP_PATCHES_URL = "https://ss-viral-zone-default-rtdb.firebaseio.com/ma2z_app_patches.json";
     private static final String PREF_PATCHES = "ma2z_app_patches_cache";
-    private static final long AUTO_SYNC_MS = 3000L;
+    private static final long AUTO_SYNC_MS = 30000L;
 
     private WebView webView;
     private SwipeRefreshLayout swipeRefresh;
@@ -84,6 +90,12 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private int selectedSeason = 1;
     private String currentSiteUrl = DEFAULT_SITE_URL;
     private boolean noticeShown = false;
+    private int lastPromptedUpdateVer = 0;
+    private boolean offlineDialogShown = false;
+
+    private View customView = null;
+    private WebChromeClient.CustomViewCallback customViewCallback = null;
+    private FrameLayout fullscreenContainer = null;
 
     private final ExecutorService netExecutor = Executors.newSingleThreadExecutor();
     private final OkHttpClient syncClient = new OkHttpClient.Builder()
@@ -145,6 +157,26 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         refreshDownloadsUI();
         webView.loadUrl(currentSiteUrl);
         fetchRemoteAppPatches(true);
+        handleExtraIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleExtraIntent(intent);
+    }
+
+    private void handleExtraIntent(Intent intent) {
+        if (intent == null) return;
+        String openSlug = intent.getStringExtra("open_watch_slug");
+        if (openSlug != null && !openSlug.isEmpty()) {
+            bottomNav.setSelectedItemId(R.id.nav_home);
+            webContainer.setVisibility(View.VISIBLE);
+            downloadsContainer.setVisibility(View.GONE);
+            String base = currentSiteUrl.endsWith("/") ? currentSiteUrl : (currentSiteUrl + "/");
+            webView.loadUrl(base + "?watch=" + Uri.encode(openSlug));
+        }
     }
 
     @Override
@@ -165,6 +197,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         swipeRefresh.setProgressBackgroundColorSchemeColor(0xFF181820);
         swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView.canScrollVertically(-1));
         swipeRefresh.setOnRefreshListener(() -> {
+            offlineDialogShown = false;
             fetchRemoteAppPatches(true);
             webView.reload();
             swipeRefresh.postDelayed(() -> {
@@ -211,10 +244,10 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     }
 
     private void handleRemoteConfig(JSONObject cfg) {
-        if (noticeShown) return;
         int remoteVer = cfg.optInt("min_version_code", 0);
         String apkUrl = cfg.optString("apk_url", "").trim();
         String notice = cfg.optString("notice", "").trim();
+        boolean forceUpdate = cfg.optBoolean("force_update", false);
 
         int localVer = 1;
         try {
@@ -224,19 +257,25 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         }
 
         if (remoteVer > localVer && !apkUrl.isEmpty()) {
-            noticeShown = true;
-            new AlertDialog.Builder(this)
-                    .setTitle("New App Update Available")
-                    .setMessage(notice.isEmpty() ? "A new version of MOVIE A2Z is available." : notice)
-                    .setPositiveButton("Update Now", (d, w) -> {
-                        try {
-                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)));
-                        } catch (Exception ignored) {
-                        }
-                    })
-                    .setNegativeButton("Later", null)
-                    .show();
-        } else if (!notice.isEmpty()) {
+            if (remoteVer > lastPromptedUpdateVer) {
+                lastPromptedUpdateVer = remoteVer;
+                AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                        .setTitle("🚀 নতুন অ্যাপ আপডেট এসেছে!")
+                        .setMessage(notice.isEmpty() ? "অ্যাপের নতুন ভার্সন পাওয়া গেছে। আরও ফাস্ট ও স্মুথ অভিজ্ঞতার জন্য এখনই আপডেট করুন।" : notice)
+                        .setPositiveButton("এখনই আপডেট করুন", (d, w) -> {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)));
+                            } catch (Exception ignored) {
+                            }
+                        });
+                if (forceUpdate) {
+                    builder.setCancelable(false);
+                } else {
+                    builder.setNegativeButton("পরে", null);
+                }
+                builder.show();
+            }
+        } else if (!noticeShown && !notice.isEmpty()) {
             SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
             String lastNotice = sp.getString("last_notice", "");
             if (!notice.equals(lastNotice)) {
@@ -458,19 +497,27 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 "function cleanTitle(s){return (s||'').replace(/\\s*[-|]\\s*MOVIE\\s*A2Z.*/i,'').replace(/\\s+/g,' ').trim();}" +
                 "function bad(s){if(!s)return true;var l=s.toLowerCase().trim();return !l||l.indexOf('loading')!==-1||l.indexOf('movie a2z')!==-1;}" +
                 "function titleFromSlug(sl){if(!sl)return '';return sl.replace(/-[A-Za-z0-9]{8,14}$/,'').replace(/[-_]+/g,' ').replace(/\\b\\w/g,function(c){return c.toUpperCase();}).trim();}" +
+                "function isVisible(el){if(!el)return false;var st=window.getComputedStyle(el);if(st.display==='none'||st.visibility==='hidden')return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}" +
+                "function findPosterIn(container){if(!container)return '';var imgs=container.querySelectorAll('img.object-cover,img.w-full,img');for(var i=0;i<imgs.length;i++){var im=imgs[i];if(im.classList.contains('w-20'))continue;var src=im.currentSrc||im.src||'';if(src&&src.indexOf('data:')!==0&&src.toLowerCase().indexOf('logo')===-1)return src;}return '';}" +
                 "var dv=document.getElementById('detail-view');" +
+                "var dvVis=isVisible(dv);" +
                 "var cm=window.__ma2zCardMeta;" +
                 "var slug='';try{slug=new URLSearchParams(location.search).get('watch')||'';}catch(e){}" +
                 "var t='';" +
-                "if(dv){var h1=dv.querySelector('h1');var ht=h1?cleanTitle(h1.textContent||''):'';if(!bad(ht))t=ht;}" +
-                "if(bad(t)&&cm&&!bad(cm.t))t=cleanTitle(cm.t);" +
+                "if(dvVis){var h1=dv.querySelector('h1');var ht=h1?cleanTitle(h1.textContent||''):'';if(!bad(ht))t=ht;}" +
                 "if(bad(t)&&slug)t=titleFromSlug(slug);" +
+                "if(bad(t)&&cm&&!bad(cm.t))t=cleanTitle(cm.t);" +
                 "if(bad(t))t='';" +
-                "var p=(cm&&cm.p)?cm.p:'';" +
-                "if(!p&&dv){var cov=dv.querySelector('img.object-cover,img.w-full');if(cov&&!cov.classList.contains('w-20'))p=cov.currentSrc||cov.src||'';}" +
+                "var p='';" +
+                "if(dvVis)p=findPosterIn(dv);" +
+                "if(!p&&cm&&cm.p){" +
+                "  var cmTitle=cleanTitle(cm.t||'').toLowerCase();" +
+                "  var curTitle=(t||'').toLowerCase();" +
+                "  if(!curTitle||!cmTitle||curTitle===cmTitle||curTitle.indexOf(cmTitle)!==-1||cmTitle.indexOf(curTitle)!==-1)p=cm.p;" +
+                "}" +
                 "var clk=window.__ma2zLastClickEl;" +
                 "var clkTxt=(clk&&clk.closest)?(function(){var c=clk.closest('[data-episode],[data-ep],.ep-card,.episode-card,.ep-item');return c?(c.textContent||''):'';})():'';" +
-                "var sc=dv||document;" +
+                "var sc=dvVis?dv:document;" +
                 "var dropEl=sc.querySelector('select,.season-select,[class*=\"season\"]');" +
                 "var dropTxt=dropEl?(dropEl.value||dropEl.textContent||''):'';" +
                 "var epEl=sc.querySelector('.ep-btn.active,.episode-btn.active,[data-episode].active,.active[data-ep]');" +
@@ -482,12 +529,13 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 "if(me)episode=parseInt(me[1],10)||0;" +
                 "var baseTitle=t.replace(/\\s+S0*\\d+\\b/i,'').trim()||t;" +
                 "var seriesId=episode>0?baseTitle.toLowerCase().replace(/[^a-z0-9]/g,''):'';" +
-                "return JSON.stringify({t:t,p:p,sid:seriesId,st:baseTitle,s:season,e:episode});" +
+                "return JSON.stringify({t:t,p:p,slug:slug,sid:seriesId,st:baseTitle,s:season,e:episode});" +
                 "})();";
 
         webView.evaluateJavascript(js, value -> {
             String title = "";
             String poster = "";
+            String slug = "";
             String seriesId = "";
             String seriesTitle = "";
             int season = 1;
@@ -499,6 +547,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                     JSONObject info = new JSONObject(unescaped);
                     title = info.optString("t", "");
                     poster = info.optString("p", "");
+                    slug = info.optString("slug", "");
                     seriesId = info.optString("sid", "");
                     seriesTitle = info.optString("st", "");
                     season = info.optInt("s", 1);
@@ -519,13 +568,29 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             if (isBadJavaTitle(seriesTitle)) seriesTitle = title;
 
             if (episode > 0 && !seriesId.isEmpty()) {
-                repo.enqueueEpisode(url, "Episode " + episode, poster, "", seriesId, seriesTitle, season, episode);
+                repo.enqueueEpisode(url, "Episode " + episode, poster, slug, seriesId, seriesTitle, season, episode);
                 Toast.makeText(this, "Queued: " + seriesTitle + " S" + season + "E" + episode, Toast.LENGTH_SHORT).show();
             } else {
-                repo.enqueueSingle(url, title, poster, "");
+                repo.enqueueSingle(url, title, poster, slug);
                 Toast.makeText(this, "Downloading: " + title, Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private void hideFullscreenView() {
+        if (customView == null) return;
+        FrameLayout decor = (FrameLayout) getWindow().getDecorView();
+        if (fullscreenContainer != null) {
+            decor.removeView(fullscreenContainer);
+            fullscreenContainer = null;
+        }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        customView = null;
+        if (customViewCallback != null) {
+            try { customViewCallback.onCustomViewHidden(); } catch (Exception ignored) {}
+            customViewCallback = null;
+        }
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -537,9 +602,11 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         settings.setUserAgentString("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36");
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
 
         webView.addJavascriptInterface(new WebAppBridge(), "MA2ZApp");
 
@@ -552,6 +619,30 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 } else {
                     webProgressBar.setVisibility(View.GONE);
                 }
+            }
+
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (customView != null) {
+                    hideFullscreenView();
+                    return;
+                }
+                customView = view;
+                customViewCallback = callback;
+                fullscreenContainer = new FrameLayout(MainActivity.this);
+                fullscreenContainer.setBackgroundColor(Color.BLACK);
+                fullscreenContainer.addView(customView, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                FrameLayout decor = (FrameLayout) getWindow().getDecorView();
+                decor.addView(fullscreenContainer, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                hideFullscreenView();
             }
         });
 
@@ -572,6 +663,23 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                 super.doUpdateVisitedHistory(view, url, isReload);
                 injectCachedAppPatches();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request != null && request.isForMainFrame() && !offlineDialogShown) {
+                    offlineDialogShown = true;
+                    runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("ইন্টারনেট সংযোগ নেই")
+                            .setMessage("আপনি চাইলে এখনই ডাউনলোড করা ভিডিওগুলো অফলাইনে দেখতে পারেন।")
+                            .setPositiveButton("Downloads দেখুন", (d, w) -> bottomNav.setSelectedItemId(R.id.nav_downloads))
+                            .setNegativeButton("আবার চেষ্টা করুন", (d, w) -> {
+                                offlineDialogShown = false;
+                                webView.reload();
+                            })
+                            .show());
+                }
             }
 
             @Override
@@ -620,7 +728,9 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (downloadsContainer.getVisibility() == View.VISIBLE) {
+                if (customView != null) {
+                    hideFullscreenView();
+                } else if (downloadsContainer.getVisibility() == View.VISIBLE) {
                     if (currentSeriesId != null) {
                         currentSeriesId = null;
                         currentSeriesTitle = "";
