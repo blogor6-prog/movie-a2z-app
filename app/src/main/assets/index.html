@@ -1147,9 +1147,10 @@ async function resolveStreamUrl(epOverride = null) {
     const match = state.activeRes ? sources.find(x => String(x.resolution).includes(state.activeRes)) || sources[0] : sources[0];
     const raw = match?.url || s.direct_play_url || '';
     if (raw) {
+      if (window.MA2ZApp?.playVideo) return raw;
       const port = window.MA2ZApp?.getProxyPort?.() || 0;
       if (port > 0) return `http://127.0.0.1:${port}/?url=${encodeURIComponent(raw)}`;
-      return window.MA2ZApp ? raw : `proxy.php?url=${encodeURIComponent(raw)}`;
+      return `proxy.php?url=${encodeURIComponent(raw)}`;
     }
   }
 
@@ -1160,10 +1161,39 @@ async function resolveStreamUrl(epOverride = null) {
 }
 
 async function playNow(keepTime = false, fromPop = false) {
+  const d = state.detail;
+  state.history = [{ title: d.title, poster: d.poster, slug: d.slug, subjectId: d.subjectId, rating: d.rating, year: d.year, genre: d.genre, type: d.type, badge: d.badge }, ...state.history.filter(x => x.slug !== d.slug)].slice(0, 30);
+  localStorage.setItem('ma2z_history', JSON.stringify(state.history));
+
+  if (window.MA2ZApp?.playVideo) {
+    toast('Starting ExoPlayer...');
+    try {
+      const s = await fetchStreamOnce();
+      let playUrl = '';
+      if (s && s.has_resource) {
+        const sources = s.sources || [];
+        const match = state.activeRes ? sources.find(x => String(x.resolution).includes(state.activeRes)) || sources[0] : sources[0];
+        playUrl = match?.url || s.direct_play_url || '';
+      }
+      if (!playUrl) {
+        const sid = state.activeDub?.subject_id || d.subjectId;
+        const slug = state.activeDub?.slug || d.slug;
+        const se = d.isSeries ? state.activeSe : 0;
+        const ep = d.isSeries ? state.activeEp : 0;
+        const base = (state.config.api_base || 'https://cpapi.devzar.dpdns.org/api/public/v1').replace(/\/+$/, '');
+        playUrl = `${base}/stream/${encodeURIComponent(sid)}/play?detail_path=${encodeURIComponent(slug)}&se=${se}&ep=${ep}`;
+      }
+      const playTitle = d.isSeries ? `${d.title} S${state.activeSe} E${state.activeEp}` : d.title;
+      window.MA2ZApp.playVideo(playUrl, playTitle, d.poster || '', d.slug || '');
+    } catch (e) {
+      toast('Stream unavailable: ' + e.message);
+    }
+    return;
+  }
+
   const stagePrev = $('stage-preview');
   const playerWrap = $('custom-player');
   const vid = $('vid');
-  const d = state.detail;
 
   if (!fromPop && !state.isPlaying && history.state?.view !== 'player') {
     history.pushState({ view: 'player', slug: d.slug }, '', `?watch=${encodeURIComponent(d.slug)}&play=1`);
@@ -1173,9 +1203,6 @@ async function playNow(keepTime = false, fromPop = false) {
   if (stagePrev) stagePrev.classList.add('hidden');
   playerWrap.classList.remove('hidden');
   window.scrollTo({ top: 0, behavior: 'smooth' });
-
-  state.history = [{ title: d.title, poster: d.poster, slug: d.slug, subjectId: d.subjectId, rating: d.rating, year: d.year, genre: d.genre, type: d.type, badge: d.badge }, ...state.history.filter(x => x.slug !== d.slug)].slice(0, 30);
-  localStorage.setItem('ma2z_history', JSON.stringify(state.history));
 
   const prevT = keepTime ? (vid.currentTime || 0) : 0;
 
