@@ -158,10 +158,11 @@ public class DownloadService extends Service {
 
             Request.Builder reqBuilder = new Request.Builder()
                     .url(item.url)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36");
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+                    .header("Referer", "https://movieboxhd.net/")
+                    .header("Origin", "https://movieboxhd.net");
 
             if (item.url.contains("moviea2z.infinityfreeapp.com")) {
-                reqBuilder.header("Referer", "https://moviea2z.infinityfreeapp.com/");
                 try {
                     String cookies = CookieManager.getInstance().getCookie(item.url);
                     if (cookies != null && !cookies.isEmpty()) {
