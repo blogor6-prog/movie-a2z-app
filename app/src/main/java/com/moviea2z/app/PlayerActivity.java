@@ -42,6 +42,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -301,8 +302,8 @@ public class PlayerActivity extends AppCompatActivity {
             long sz = currentItem != null
                     ? (currentItem.totalBytes > 0 ? currentItem.totalBytes : (currentItem.filePath != null ? new File(currentItem.filePath).length() : 0))
                     : 0;
-            tvMovieMeta.setText("🎬 Movie  |  Offline Ready  |  " + formatSize(sz));
-            tvResourcesSub.setText("Saved MP4");
+            tvMovieMeta.setText("🎬 Movie  |  " + (isOfflineMode ? "Offline Ready" : "Streaming") + (sz > 0 ? ("  |  " + formatSize(sz)) : ""));
+            tvResourcesSub.setText(isOfflineMode ? "Saved MP4" : "Online Stream");
             playerSeasonScroll.setVisibility(View.GONE);
             renderSingleMovieCard(sz);
         }
@@ -350,7 +351,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void renderSingleMovieCard(long sizeBytes) {
         resourcesContainer.removeAllViews();
-        View card = buildEpisodeCardView("Full Movie", formatSize(sizeBytes), true, v -> {
+        View card = buildEpisodeCardView("Full Video", sizeBytes > 0 ? formatSize(sizeBytes) : "Playing", true, v -> {
             if (player != null) {
                 player.seekTo(0);
                 player.play();
@@ -461,10 +462,10 @@ public class PlayerActivity extends AppCompatActivity {
     private void showOfflineDetailsDialog() {
         String title = tvMovieHeaderTitle.getText().toString();
         String meta = tvMovieMeta.getText().toString();
-        String path = currentItem != null && currentItem.filePath != null ? currentItem.filePath : "N/A";
+        String path = currentItem != null && currentItem.filePath != null ? currentItem.filePath : "Streaming Online";
         new AlertDialog.Builder(this)
                 .setTitle(title)
-                .setMessage(meta + "\n\nSaved Location:\n" + path)
+                .setMessage(meta + "\n\nLocation:\n" + path)
                 .setPositiveButton("OK", null)
                 .show();
     }
@@ -541,10 +542,7 @@ public class PlayerActivity extends AppCompatActivity {
         for (RecItem item : incoming) {
             boolean dup = false;
             for (RecItem ex : target) {
-                if (ex.slug.equals(item.slug)) {
-                    dup = true;
-                    break;
-                }
+                if (ex.slug.equals(item.slug)) { dup = true; break; }
             }
             if (!dup) target.add(item);
         }
@@ -705,10 +703,17 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setConnectTimeoutMs(12000)
+                .setReadTimeoutMs(15000)
                 .setAllowCrossProtocolRedirects(true)
                 .setDefaultRequestProperties(headers);
 
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(8000, 25000, 800, 1500)
+                .build();
+
         player = new ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, httpFactory)))
                 .build();
 
