@@ -20,25 +20,23 @@
     .bg-accent { background-color: var(--accent) !important; }
     .text-accent { color: var(--accent) !important; }
     .border-accent { border-color: var(--accent) !important; }
-    .glass-nav { background: rgba(18, 19, 24, 0.88); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
-    body.perf-lite .glass-nav { background: rgba(18, 19, 24, 0.94); backdrop-filter: blur(6px); }
-    body.perf-ultra .glass-nav { background: #121318; backdrop-filter: none; -webkit-backdrop-filter: none; }
+    .docked-nav { background: rgba(13, 14, 20, 0.96); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid rgba(255,255,255,0.1); }
+    body.perf-ultra .docked-nav { background: #0d0e14; backdrop-filter: none; -webkit-backdrop-filter: none; }
     body.tv-mode { font-size: 18px; }
-    .bottom-pill { box-shadow: 0 12px 38px rgba(0,0,0,0.85), inset 0 1px 0 rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.12); }
     .hero-fade { background: linear-gradient(180deg, rgba(5,6,8,0.65) 0%, rgba(5,6,8,0.1) 35%, rgba(5,6,8,0.88) 78%, #050608 100%); }
     @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
     .skeleton { background: linear-gradient(90deg, #111319 25%, #1b1e28 50%, #111319 75%); background-size: 200% 100%; animation: shimmer 1.3s infinite; }
     .card-press:active { transform: scale(0.97); }
     .player-pill { background: rgba(12, 13, 18, 0.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.16); }
-    .player-popover { background: rgba(14, 16, 23, 0.95); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.14); }
+    .player-popover { background: rgba(14, 16, 23, 0.96); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.14); }
     input[type="range"].scrubber { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.28); outline: none; }
     input[type="range"].scrubber::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); cursor: pointer; box-shadow: 0 0 8px rgba(229,9,20,0.8); }
   </style>
   <style id="admin-custom-css"></style>
 </head>
-<body class="pb-28">
+<body class="pb-20">
 
-  <header id="topbar" class="fixed top-0 inset-x-0 z-40 px-4 sm:px-8 h-16 flex items-center justify-between bg-gradient-to-b from-black/90 via-black/50 to-transparent">
+  <header id="topbar" class="fixed top-0 inset-x-0 z-40 px-4 sm:px-8 h-16 flex items-center justify-between bg-gradient-to-b from-black/90 via-black/55 to-transparent">
     <button onclick="go('home')" class="flex items-center gap-2.5 group">
       <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#191b24] to-[#0a0b10] border border-white/15 flex items-center justify-center shadow-lg relative overflow-hidden">
         <div class="absolute inset-0 bg-gradient-to-tr from-[#e50914]/25 to-transparent"></div>
@@ -53,8 +51,14 @@
       </div>
     </button>
     <div class="flex items-center gap-2">
-      <button onclick="openSearchOverlay()" aria-label="Search" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white transition">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+      <button onclick="go('watchlist')" aria-label="Watchlist" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"/></svg>
+      </button>
+      <button onclick="go('settings')" aria-label="Settings" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      </button>
+      <button onclick="openSearchOverlay()" aria-label="Search" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
       </button>
     </div>
   </header>
@@ -64,34 +68,31 @@
     <div id="detail-view" class="hidden"></div>
   </main>
 
-  <nav id="bottom-nav" class="fixed bottom-3 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] z-40 glass-nav bottom-pill rounded-full px-2 py-1.5 grid grid-cols-6 items-center text-[11px] font-medium">
-    <button data-tab="home" onclick="go('home')" class="tab-btn flex flex-col items-center gap-0.5 py-1.5 rounded-full text-accent">
+  <!-- DOCKED 5-BUTTON BOTTOM BAR (FIXED AT BOTTOM, NO FLOATING) -->
+  <nav id="bottom-nav" class="fixed bottom-0 inset-x-0 z-40 docked-nav h-16 px-1 grid grid-cols-5 items-center text-[11px] font-medium">
+    <button data-tab="home" onclick="go('home')" class="tab-btn flex flex-col items-center justify-center gap-1 py-1.5 text-accent">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
       <span>Home</span>
     </button>
-    <button data-tab="movies" onclick="go('movies')" class="tab-btn flex flex-col items-center gap-0.5 py-1.5 rounded-full text-gray-400">
+    <button data-tab="movies" onclick="go('movies')" class="tab-btn flex flex-col items-center justify-center gap-1 py-1.5 text-gray-400">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z"/></svg>
       <span>Movies</span>
     </button>
-    <button data-tab="series" onclick="go('series')" class="tab-btn flex flex-col items-center gap-0.5 py-1.5 rounded-full text-gray-400">
+    <button data-tab="series" onclick="go('series')" class="tab-btn flex flex-col items-center justify-center gap-1 py-1.5 text-gray-400">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
       <span>Series</span>
     </button>
-    <button data-tab="anime" onclick="go('anime')" class="tab-btn flex flex-col items-center gap-0.5 py-1.5 rounded-full text-gray-400">
+    <button data-tab="anime" onclick="go('anime')" class="tab-btn flex flex-col items-center justify-center gap-1 py-1.5 text-gray-400">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
       <span>Anime</span>
     </button>
-    <button data-tab="watchlist" onclick="go('watchlist')" class="tab-btn flex flex-col items-center gap-0.5 py-1.5 rounded-full text-gray-400">
-      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"/></svg>
-      <span>Watchlist</span>
-    </button>
-    <button data-tab="settings" onclick="go('settings')" class="tab-btn flex flex-col items-center gap-0.5 py-1.5 rounded-full text-gray-400">
-      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-      <span>Settings</span>
+    <button data-tab="downloads" onclick="openNativeDownloads()" class="tab-btn flex flex-col items-center justify-center gap-1 py-1.5 text-gray-400">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+      <span>Downloads</span>
     </button>
   </nav>
 
-  <div id="search-modal" class="hidden fixed inset-0 z-30 bg-[#050608]/88 backdrop-blur-xl overflow-y-auto pb-28">
+  <div id="search-modal" class="hidden fixed inset-0 z-30 bg-[#050608]/92 backdrop-blur-xl overflow-y-auto pb-24">
     <div class="max-w-4xl mx-auto px-4 pt-4 space-y-4">
       <div class="relative flex items-center bg-[#12141c]/95 border border-white/20 rounded-full px-4 py-2.5 shadow-2xl">
         <button onclick="runSearch(false)" class="text-gray-300 hover:text-white mr-2.5 shrink-0">
@@ -203,6 +204,7 @@ const state = {
   history: JSON.parse(localStorage.getItem('ma2z_history') || '[]'),
   downloads: JSON.parse(localStorage.getItem('ma2z_downloads') || '[]'),
   recentSearches: JSON.parse(localStorage.getItem('ma2z_recent_searches') || '[]'),
+  metaCache: JSON.parse(localStorage.getItem('ma2z_meta_cache') || '{}'),
   tab: 'home',
   savedScrollY: 0,
   heroItems: [],
@@ -254,6 +256,35 @@ function toast(msg) {
 
 function esc(s = '') {
   return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+}
+
+function slugToTitle(slug = '') {
+  const clean = String(slug).replace(/-[A-Za-z0-9]{8,14}$/, '').replace(/[-_]+/g, ' ').trim();
+  if (!clean) return 'Movie A2Z';
+  return clean.replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function saveMetaCache(slug, meta) {
+  if (!slug || !meta?.title) return;
+  state.metaCache[slug] = { title: meta.title, poster: meta.poster || '', rating: meta.rating || '', year: meta.year || '', type: meta.type || 'movie' };
+  const keys = Object.keys(state.metaCache);
+  if (keys.length > 60) delete state.metaCache[keys[0]];
+  try { localStorage.setItem('ma2z_meta_cache', JSON.stringify(state.metaCache)); } catch {}
+}
+
+function getMetaItem(slug) {
+  const c = state.metaCache[slug];
+  if (c && c.title) return { slug, ...c };
+  return { slug, title: slugToTitle(slug), poster: '' };
+}
+
+function openNativeDownloads() {
+  if (window.MA2ZApp?.openDownloads) {
+    window.MA2ZApp.openDownloads();
+  } else {
+    state.libTab = 'downloads';
+    go('watchlist');
+  }
 }
 
 function savePrefs() {
@@ -408,6 +439,7 @@ function showDetailView() {
   $('browse-view').classList.add('hidden');
   $('detail-view').classList.remove('hidden');
   $('topbar').classList.add('hidden');
+  $('bottom-nav').classList.remove('hidden');
   window.scrollTo(0, 0);
 }
 
@@ -421,11 +453,8 @@ window.addEventListener('popstate', (e) => {
     $('search-modal').classList.add('hidden');
     $('vid')?.pause();
     state.isPlaying = false;
-    if ($('browse-view').innerHTML.trim()) {
-      showBrowseView(true);
-    } else {
-      go('home', { fromPop: true });
-    }
+    if ($('browse-view').innerHTML.trim()) showBrowseView(true);
+    else go('home', { fromPop: true });
     return;
   }
 
@@ -458,7 +487,7 @@ window.addEventListener('popstate', (e) => {
       $('stage-preview')?.classList.remove('hidden');
       return;
     }
-    openDetail(st.item || { slug: st.slug, title: 'Loading...' }, false, true);
+    openDetail(st.item || getMetaItem(st.slug), false, true);
     return;
   }
 
@@ -540,9 +569,8 @@ function posterCard(item, rowMode = false, removable = false) {
 function openByKey(k, autoplay = false) {
   const it = itemMap.get(k);
   if (it) {
-    if (!$('browse-view').classList.contains('hidden')) {
-      state.savedScrollY = window.scrollY;
-    }
+    if (!$('browse-view').classList.contains('hidden')) state.savedScrollY = window.scrollY;
+    saveMetaCache(it.slug, it);
     openDetail(it, autoplay);
   }
 }
@@ -768,14 +796,14 @@ function renderLibrary() {
   box.innerHTML = `
     <div class="max-w-4xl mx-auto px-4 pt-20 space-y-6">
       <div class="text-center space-y-1">
-        <h1 class="font-display text-3xl font-extrabold text-white">Watchlist</h1>
-        <p class="text-xs text-gray-400">Saved titles, watch history with progress, and downloaded files.</p>
+        <h1 class="font-display text-3xl font-extrabold text-white">Library</h1>
+        <p class="text-xs text-gray-400">Saved titles and watch history.</p>
       </div>
 
       <div class="max-w-md mx-auto bg-[#12141b] border border-white/10 rounded-full p-1 grid grid-cols-3 text-xs font-semibold">
         <button onclick="state.libTab='watchlist'; renderLibrary()" class="py-2 rounded-full ${state.libTab==='watchlist'?'bg-accent text-white':'text-gray-400'}">Watchlist (${state.watchlist.length})</button>
         <button onclick="state.libTab='history'; renderLibrary()" class="py-2 rounded-full ${state.libTab==='history'?'bg-accent text-white':'text-gray-400'}">History (${state.history.length})</button>
-        <button onclick="state.libTab='downloads'; renderLibrary()" class="py-2 rounded-full ${state.libTab==='downloads'?'bg-accent text-white':'text-gray-400'}">Downloads (${state.downloads.length})</button>
+        <button onclick="openNativeDownloads()" class="py-2 rounded-full ${state.libTab==='downloads'?'bg-accent text-white':'text-gray-400'}">Downloads</button>
       </div>
 
       ${list.length ? `
@@ -786,7 +814,7 @@ function renderLibrary() {
         <div class="py-24 text-center space-y-3">
           <div class="w-16 h-16 mx-auto rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-gray-400 text-2xl">🔖</div>
           <h3 class="font-display font-bold text-lg text-white">${state.libTab[0].toUpperCase()+state.libTab.slice(1)} is empty</h3>
-          <p class="text-xs text-gray-400">Tap "Add to Watchlist" or play any title to save it here.</p>
+          <p class="text-xs text-gray-400">Tap "Watchlist" or play any title to save it here.</p>
         </div>
       `}
     </div>
@@ -802,11 +830,26 @@ async function openDetail(item, autoplay = false, fromPop = false) {
   clearInterval(state.heroTimer);
   showDetailView();
 
+  const cached = getMetaItem(item.slug);
+  const cleanInitTitle = (item.title && !/^loading/i.test(item.title.trim())) ? item.title : cached.title;
+  const cleanInitPoster = item.poster || cached.poster || '';
+
   if (!fromPop) {
-    history.pushState({ view: 'detail', slug: item.slug, item }, '', `?watch=${encodeURIComponent(item.slug)}`);
+    history.pushState({ view: 'detail', slug: item.slug, item: { ...item, title: cleanInitTitle, poster: cleanInitPoster } }, '', `?watch=${encodeURIComponent(item.slug)}`);
   }
 
-  $('detail-view').innerHTML = `<div class="pt-36 text-center space-y-3"><div class="w-10 h-10 mx-auto rounded-full border-4 border-accent border-t-transparent animate-spin"></div><p class="text-xs text-gray-400">Loading ${esc(item.title)}...</p></div>`;
+  $('detail-view').innerHTML = `
+    <div class="max-w-4xl mx-auto">
+      <div class="relative w-full aspect-video bg-[#0c0d14] flex flex-col items-center justify-center gap-3">
+        <div class="w-10 h-10 rounded-full border-4 border-accent border-t-transparent animate-spin"></div>
+        <p class="text-sm font-semibold text-white px-4 text-center">${esc(cleanInitTitle)}</p>
+      </div>
+      <div class="p-4 space-y-3">
+        <h1 class="font-display text-xl font-black text-white">${esc(cleanInitTitle)}</h1>
+        <div class="h-4 w-48 rounded skeleton"></div>
+        <div class="h-20 w-full rounded-2xl skeleton"></div>
+      </div>
+    </div>`;
 
   try {
     const res = await apiGet(`/detail/${encodeURIComponent(item.slug)}`, 180000);
@@ -820,9 +863,9 @@ async function openDetail(item, autoplay = false, fromPop = false) {
     const isSeries = seriesSeasons.length > 0 || sub.subjectType === 2;
     const seasons = isSeries ? (seriesSeasons.length ? seriesSeasons : [{ se: 1, maxEp: 1 }]) : [];
 
-    const patch = applyCinePatch({ title: item.title || sub.title, poster: item.poster || sub.cover?.url || sub.poster_url, slug: item.slug, badge: item.badge || '' });
-    const title = patch?.title || sub.title || 'Untitled';
-    const poster = patch?.poster || sub.cover?.url || sub.poster_url || '';
+    const patch = applyCinePatch({ title: sub.title || cleanInitTitle, poster: sub.cover?.url || sub.poster_url || cleanInitPoster, slug: item.slug, badge: item.badge || '' });
+    const title = patch?.title || sub.title || cleanInitTitle;
+    const poster = patch?.poster || sub.cover?.url || sub.poster_url || cleanInitPoster;
     const rating = sub.imdbRatingValue || item.rating || '';
     const year = (sub.releaseDate ? String(sub.releaseDate).slice(0,4) : '') || item.year || '';
     const runtime = sub.duration ? `${Math.round(sub.duration / 60)} min` : '';
@@ -830,6 +873,8 @@ async function openDetail(item, autoplay = false, fromPop = false) {
     const country = sub.countryName || '';
     const desc = sub.description || 'No synopsis available.';
     const sid = sub.subjectId || item.subjectId;
+
+    saveMetaCache(item.slug, { title, poster, rating, year, type: isSeries ? 'series' : 'movie' });
 
     let defDub = dubs.find(d => (d.title || '').toLowerCase().includes(state.prefs.prefDub.toLowerCase())) || dubs.find(d => d.subject_id === sid) || dubs[0] || { title: 'Original Audio', subject_id: sid, slug: item.slug };
 
@@ -848,7 +893,7 @@ async function openDetail(item, autoplay = false, fromPop = false) {
 
     if (autoplay) playNow(false);
   } catch (e) {
-    $('detail-view').innerHTML = `<div class="pt-36 text-center space-y-3"><p class="text-red-400">Error loading details (${e.message})</p><button onclick="exitPlayerBack()" class="px-5 py-2 rounded-full bg-white/10 text-xs">Go Back</button></div>`;
+    $('detail-view').innerHTML = `<div class="pt-36 text-center space-y-3"><p class="text-red-400">Error loading ${esc(cleanInitTitle)} (${e.message})</p><button onclick="exitPlayerBack()" class="px-5 py-2 rounded-full bg-white/10 text-xs">Go Back</button></div>`;
   }
 }
 
@@ -870,7 +915,10 @@ function fetchStreamOnce(epOverride = null) {
       state.streamData = s;
       if (s.sources?.length) {
         const resArr = [...new Set(s.sources.map(x => String(x.resolution || '').replace(/\D/g, '')).filter(Boolean))];
-        if (resArr.length) state.availableRes = resArr;
+        if (resArr.length) {
+          state.availableRes = resArr;
+          drawQualityPills();
+        }
       }
       return s;
     });
@@ -894,18 +942,29 @@ function renderDetailPage() {
 
   $('detail-view').innerHTML = `
     <div class="max-w-4xl mx-auto pb-8">
-      <div id="stage-box" class="relative w-full aspect-video sm:aspect-[16/9] bg-black overflow-hidden select-none">
-        <button onclick="exitPlayerBack()" aria-label="Back" class="player-ui-fade absolute top-3 left-3 z-40 w-10 h-10 rounded-full player-pill flex items-center justify-center text-white transition-opacity duration-300">
+      <!-- YOUTUBE-STYLE STICKY TOP VIDEO STAGE -->
+      <div id="stage-box" class="sticky top-0 z-30 w-full aspect-video bg-black overflow-hidden select-none shadow-2xl border-b border-white/10">
+        <button onclick="exitPlayerBack()" aria-label="Back" class="player-ui-fade absolute top-3 left-3 z-40 w-9 h-9 rounded-full player-pill flex items-center justify-center text-white transition-opacity duration-300">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M15 19l-7-7 7-7"/></svg>
         </button>
 
-        <div id="stage-preview" class="absolute inset-0">
+        <div id="stage-preview" onclick="playNow(false)" class="absolute inset-0 cursor-pointer">
           <img src="${esc(d.poster)}" class="w-full h-full object-cover object-top opacity-75" />
           <div class="hero-fade absolute inset-0"></div>
+          <div class="absolute inset-0 flex flex-col items-center justify-center gap-2">
+            <div class="w-16 h-16 rounded-full bg-accent/95 flex items-center justify-center text-white shadow-2xl active:scale-95 transition">
+              <svg class="w-7 h-7 fill-current ml-1" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            </div>
+            <span class="px-3 py-1 rounded-full bg-black/70 text-[11px] font-semibold text-white">Tap to Play</span>
+          </div>
         </div>
 
         <div id="custom-player" class="hidden absolute inset-0 bg-black overflow-hidden">
           <video id="vid" playsinline preload="auto" class="absolute inset-0 w-full h-full" style="object-fit:${esc(state.prefs.videoFit)}; filter:brightness(${state.brightness})"></video>
+
+          <div id="vid-buffering" class="hidden pointer-events-none absolute inset-0 z-25 flex items-center justify-center bg-black/40">
+            <div class="w-10 h-10 rounded-full border-4 border-accent border-t-transparent animate-spin"></div>
+          </div>
 
           <div id="vid-gesture-layer" class="absolute inset-0 z-10 touch-pan-x"></div>
 
@@ -942,17 +1001,6 @@ function renderDetailPage() {
             <button onclick="cycleVideoFit()" title="Video Fit" class="p-1 hover:text-accent transition">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/></svg>
             </button>
-            <button onclick="toggleSleepTimer()" title="Sleep Timer" class="p-1 hover:text-accent transition">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-            </button>
-            ${ap.enable_downloads !== false ? `
-              <button onclick="openDownloadModal()" title="Download" class="p-1 hover:text-accent transition">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-              </button>
-            ` : ''}
-            <button onclick="togglePiP()" title="Picture in Picture" class="p-1 hover:text-accent transition">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5a2 2 0 00-2 2v6a2 2 0 002 2h14a2 2 0 002-2v-6a2 2 0 00-2-2zm-2 4h-5v3h5v-3z"/></svg>
-            </button>
             <button onclick="toggleFullscreen()" title="Fullscreen" class="p-1 hover:text-accent transition">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/></svg>
             </button>
@@ -982,55 +1030,66 @@ function renderDetailPage() {
         </div>
       </div>
 
-      <div class="px-4 sm:px-6 pt-4 space-y-5 text-center">
-        <div class="space-y-2">
-          <h1 class="font-display text-2xl sm:text-3xl font-black text-white">${esc(d.title)}</h1>
-          <div class="flex flex-wrap items-center justify-center gap-2 text-xs text-gray-300">
+      <!-- YOUTUBE-STYLE MOVIE INFO & ALL CONTROLS ON ONE PAGE -->
+      <div class="px-4 sm:px-6 pt-4 space-y-5">
+        <div class="space-y-1.5">
+          <h1 class="font-display text-xl sm:text-2xl font-black text-white leading-snug">${esc(d.title)}</h1>
+          <div class="flex flex-wrap items-center gap-2 text-xs text-gray-300">
             ${d.rating ? `<span class="px-2 py-0.5 rounded-full bg-white/10 text-amber-400 font-bold">★ ${esc(d.rating)}</span>` : ''}
             ${d.year ? `<span>${esc(d.year)}</span>` : ''}
-            <span>${d.isSeries ? 'Series' : 'Movie'}</span>
-            ${d.runtime ? `<span>${esc(d.runtime)}</span>` : ''}
-            ${d.genre ? `<span>· ${esc(d.genre.split(',').slice(0,3).join(' · '))}</span>` : ''}
-            ${d.country ? `<div class="w-full text-gray-400 pt-0.5">${esc(d.country)}</div>` : ''}
+            <span>· ${d.isSeries ? 'Series' : 'Movie'}</span>
+            ${d.runtime ? `<span>· ${esc(d.runtime)}</span>` : ''}
+            ${d.country ? `<span>· ${esc(d.country)}</span>` : ''}
+            ${d.genre ? `<span class="text-gray-400">· ${esc(d.genre.split(',').slice(0,3).join(', '))}</span>` : ''}
           </div>
-          <p class="text-xs sm:text-sm text-gray-300 leading-relaxed max-w-2xl mx-auto pt-1">${esc(d.desc)}</p>
+          <p id="yt-desc" onclick="this.classList.toggle('line-clamp-2')" class="text-xs text-gray-400 leading-relaxed line-clamp-2 cursor-pointer pt-1">${esc(d.desc)}</p>
         </div>
 
-        ${d.dubs.length ? `
-          <div class="space-y-2.5">
-            <p class="text-[11px] font-bold tracking-widest text-gray-400 uppercase">🎧 AUDIO &amp; DUB EDITIONS (${d.dubs.length})</p>
-            <div id="dub-pills" class="flex flex-wrap justify-center gap-2"></div>
-          </div>
-        ` : ''}
-
-        <div class="max-w-md mx-auto space-y-2.5">
-          <button onclick="playNow(false)" id="main-play-btn" class="w-full py-3.5 rounded-full bg-accent hover:opacity-95 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xl transition">
-            ▶ Play · ${esc(state.activeDub?.title || 'Original')}
+        <!-- YOUTUBE ACTION PILLS ROW -->
+        <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+          <button onclick="playNow(false)" id="main-play-btn" class="shrink-0 px-4 py-2.5 rounded-full bg-accent text-white font-bold text-xs flex items-center gap-1.5 shadow-lg">
+            ▶ Play ${d.isSeries ? `S${state.activeSe}E${state.activeEp}` : ''}
           </button>
-
           ${ap.enable_downloads !== false ? `
-            <button onclick="openDownloadModal()" class="w-full py-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm flex items-center justify-center gap-2">
+            <button onclick="openDownloadModal()" class="shrink-0 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-xs flex items-center gap-1.5">
               ↓ Download
             </button>
           ` : ''}
-
-          <button onclick="toggleWL()" id="wl-btn" class="w-full py-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm">
-            ${inWL ? '✓ In Watchlist' : '+ Add to Watchlist'}
+          <button onclick="toggleWL()" id="wl-btn" class="shrink-0 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-xs">
+            ${inWL ? '✓ Saved' : '+ Watchlist'}
           </button>
-
+          ${window.MA2ZApp?.playVideo ? `
+            <button onclick="launchExoPlayer()" class="shrink-0 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-xs flex items-center gap-1">
+              ⚡ ExoPlayer
+            </button>
+          ` : ''}
           ${ap.enable_share !== false ? `
-            <button onclick="shareTitle()" class="w-full py-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm">
+            <button onclick="shareTitle()" class="shrink-0 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-xs">
               ↗ Share
             </button>
           ` : ''}
         </div>
 
+        <!-- QUALITY SELECTOR RIGHT ON THE PAGE -->
+        <div class="space-y-2 bg-[#11131a] border border-white/10 rounded-2xl p-3.5">
+          <p class="text-[11px] font-bold tracking-wider text-gray-400 uppercase">🎞️ Video Quality</p>
+          <div id="quality-pills" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <!-- AUDIO / DUB EDITIONS RIGHT ON THE PAGE -->
+        ${d.dubs.length ? `
+          <div class="space-y-2 bg-[#11131a] border border-white/10 rounded-2xl p-3.5">
+            <p class="text-[11px] font-bold tracking-wider text-gray-400 uppercase">🎧 Audio &amp; Dub Editions (${d.dubs.length})</p>
+            <div id="dub-pills" class="flex flex-wrap gap-2"></div>
+          </div>
+        ` : ''}
+
         ${renderAdSlot('player')}
 
         ${d.isSeries ? `
-          <div class="text-left space-y-3 pt-4 border-t border-white/10">
+          <div class="space-y-3 pt-2 border-t border-white/10">
             <div class="flex items-center justify-between">
-              <h3 class="font-display text-xl font-bold text-white">Episodes</h3>
+              <h3 class="font-display text-lg font-bold text-white">Episodes</h3>
               <select id="se-sel" onchange="drawEpisodes(this.value)" class="bg-[#14161f] border border-white/15 rounded-full px-3.5 py-1.5 text-xs text-white outline-none">
                 ${d.seasons.map((s, idx) => `<option value="${idx}">Season ${s.se} (${s.maxEp || s.episodes?.length || '?'} eps)</option>`).join('')}
               </select>
@@ -1040,8 +1099,8 @@ function renderDetailPage() {
         ` : ''}
 
         ${ap.enable_cast !== false && d.stars?.length ? `
-          <div class="text-left space-y-3 pt-4 border-t border-white/10">
-            <h3 class="font-display text-xl font-bold text-white">Cast &amp; Crew</h3>
+          <div class="space-y-3 pt-2 border-t border-white/10">
+            <h3 class="font-display text-lg font-bold text-white">Cast &amp; Crew</h3>
             <div class="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
               ${d.stars.slice(0, 16).map(st => `
                 <div class="w-24 shrink-0 text-center space-y-1.5">
@@ -1058,9 +1117,20 @@ function renderDetailPage() {
     </div>
   `;
 
+  drawQualityPills();
   drawDubPills();
   if (d.isSeries) drawEpisodes(0);
   setupPlayerGestures();
+}
+
+function drawQualityPills() {
+  const box = $('quality-pills');
+  if (!box) return;
+  const opts = [{ l: 'Auto (Fast)', v: '' }, ...state.availableRes.map(r => ({ l: `${r}p`, v: r }))];
+  box.innerHTML = opts.map(o => {
+    const act = state.activeRes === o.v;
+    return `<button onclick="pickQuality('${o.v}')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${act ? 'bg-accent border-accent text-white shadow' : 'bg-[#181a24] border-white/15 text-gray-300'}">${o.l}</button>`;
+  }).join('');
 }
 
 function drawDubPills() {
@@ -1068,7 +1138,7 @@ function drawDubPills() {
   if (!box) return;
   box.innerHTML = state.detail.dubs.map((dub, idx) => {
     const act = dub.subject_id === state.activeDub?.subject_id;
-    return `<button onclick="pickDub(${idx})" class="px-3.5 py-2 rounded-full text-xs font-semibold border transition ${act ? 'bg-accent border-accent text-white shadow' : 'bg-[#14161f] border-white/15 text-gray-300'}">${esc(dub.title || dub.language_code)} <span class="opacity-60 text-[10px] ml-0.5">${dub.is_original?'':'DUB'}</span></button>`;
+    return `<button onclick="pickDub(${idx})" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${act ? 'bg-accent border-accent text-white shadow' : 'bg-[#181a24] border-white/15 text-gray-300'}">${esc(dub.title || dub.language_code)} <span class="opacity-60 text-[10px] ml-0.5">${dub.is_original?'':'DUB'}</span></button>`;
   }).join('');
 }
 
@@ -1104,10 +1174,8 @@ function pickDub(idx) {
   state.streamKey = '';
   state.triedFallback = false;
   drawDubPills();
-  const btn = $('main-play-btn');
-  if (btn) btn.innerHTML = `▶ Play · ${esc(state.activeDub.title || 'Original')}`;
   prefetchStreamAndSubs();
-  if (state.isPlaying) playNow(false);
+  if (state.isPlaying) playNow(true);
 }
 
 function pickEp(se, ep) {
@@ -1117,6 +1185,8 @@ function pickEp(se, ep) {
   state.streamPromise = null;
   state.streamKey = '';
   state.triedFallback = false;
+  const btn = $('main-play-btn');
+  if (btn && state.detail?.isSeries) btn.innerHTML = `▶ Play S${se}E${ep}`;
   const seSel = $('se-sel');
   if (seSel) drawEpisodes(seSel.value);
   playNow(false);
@@ -1124,6 +1194,7 @@ function pickEp(se, ep) {
 
 function pickQuality(v) {
   state.activeRes = v;
+  drawQualityPills();
   if (state.isPlaying) playNow(true);
 }
 
@@ -1132,6 +1203,17 @@ function switchSrvMode() {
   state.triedFallback = false;
   toast(`Server: ${state.playMode === 'api' ? 'API' : 'LOCAL'}`);
   if (state.isPlaying) playNow(true);
+}
+
+function pickFastSource(sources) {
+  if (!sources || !sources.length) return null;
+  if (state.activeRes) {
+    return sources.find(x => String(x.resolution).includes(state.activeRes)) || sources[0];
+  }
+  return sources.find(x => String(x.resolution).includes('480'))
+    || sources.find(x => String(x.resolution).includes('720'))
+    || sources[sources.length - 1]
+    || sources[0];
 }
 
 async function resolveStreamUrl(epOverride = null) {
@@ -1143,14 +1225,12 @@ async function resolveStreamUrl(epOverride = null) {
   if (state.playMode === 'php') {
     const s = await fetchStreamOnce(epOverride);
     if (!s.has_resource) throw new Error('Stream unavailable');
-    const sources = s.sources || [];
-    const match = state.activeRes ? sources.find(x => String(x.resolution).includes(state.activeRes)) || sources[0] : sources[0];
+    const match = pickFastSource(s.sources || []);
     const raw = match?.url || s.direct_play_url || '';
     if (raw) {
-      if (window.MA2ZApp?.playVideo) return raw;
       const port = window.MA2ZApp?.getProxyPort?.() || 0;
       if (port > 0) return `http://127.0.0.1:${port}/?url=${encodeURIComponent(raw)}`;
-      return `proxy.php?url=${encodeURIComponent(raw)}`;
+      return window.MA2ZApp ? raw : `proxy.php?url=${encodeURIComponent(raw)}`;
     }
   }
 
@@ -1160,40 +1240,38 @@ async function resolveStreamUrl(epOverride = null) {
   return u;
 }
 
-async function playNow(keepTime = false, fromPop = false) {
+async function launchExoPlayer() {
+  if (!window.MA2ZApp?.playVideo || !state.detail) return;
   const d = state.detail;
-  state.history = [{ title: d.title, poster: d.poster, slug: d.slug, subjectId: d.subjectId, rating: d.rating, year: d.year, genre: d.genre, type: d.type, badge: d.badge }, ...state.history.filter(x => x.slug !== d.slug)].slice(0, 30);
-  localStorage.setItem('ma2z_history', JSON.stringify(state.history));
-
-  if (window.MA2ZApp?.playVideo) {
-    toast('Starting ExoPlayer...');
-    try {
-      const s = await fetchStreamOnce();
-      let playUrl = '';
-      if (s && s.has_resource) {
-        const sources = s.sources || [];
-        const match = state.activeRes ? sources.find(x => String(x.resolution).includes(state.activeRes)) || sources[0] : sources[0];
-        playUrl = match?.url || s.direct_play_url || '';
-      }
-      if (!playUrl) {
-        const sid = state.activeDub?.subject_id || d.subjectId;
-        const slug = state.activeDub?.slug || d.slug;
-        const se = d.isSeries ? state.activeSe : 0;
-        const ep = d.isSeries ? state.activeEp : 0;
-        const base = (state.config.api_base || 'https://cpapi.devzar.dpdns.org/api/public/v1').replace(/\/+$/, '');
-        playUrl = `${base}/stream/${encodeURIComponent(sid)}/play?detail_path=${encodeURIComponent(slug)}&se=${se}&ep=${ep}`;
-      }
-      const playTitle = d.isSeries ? `${d.title} S${state.activeSe} E${state.activeEp}` : d.title;
-      window.MA2ZApp.playVideo(playUrl, playTitle, d.poster || '', d.slug || '');
-    } catch (e) {
-      toast('Stream unavailable: ' + e.message);
+  $('vid')?.pause();
+  toast('Opening ExoPlayer...');
+  try {
+    const s = await fetchStreamOnce();
+    let playUrl = '';
+    if (s && s.has_resource) {
+      const match = pickFastSource(s.sources || []);
+      playUrl = match?.url || s.direct_play_url || '';
     }
-    return;
+    if (!playUrl) {
+      const sid = state.activeDub?.subject_id || d.subjectId;
+      const slug = state.activeDub?.slug || d.slug;
+      const se = d.isSeries ? state.activeSe : 0;
+      const ep = d.isSeries ? state.activeEp : 0;
+      const base = (state.config.api_base || 'https://cpapi.devzar.dpdns.org/api/public/v1').replace(/\/+$/, '');
+      playUrl = `${base}/stream/${encodeURIComponent(sid)}/play?detail_path=${encodeURIComponent(slug)}&se=${se}&ep=${ep}`;
+    }
+    const playTitle = d.isSeries ? `${d.title} S${state.activeSe} E${state.activeEp}` : d.title;
+    window.MA2ZApp.playVideo(playUrl, playTitle, d.poster || '', d.slug || '');
+  } catch (e) {
+    toast('Error: ' + e.message);
   }
+}
 
+async function playNow(keepTime = false, fromPop = false) {
   const stagePrev = $('stage-preview');
   const playerWrap = $('custom-player');
   const vid = $('vid');
+  const d = state.detail;
 
   if (!fromPop && !state.isPlaying && history.state?.view !== 'player') {
     history.pushState({ view: 'player', slug: d.slug }, '', `?watch=${encodeURIComponent(d.slug)}&play=1`);
@@ -1202,7 +1280,11 @@ async function playNow(keepTime = false, fromPop = false) {
   state.isPlaying = true;
   if (stagePrev) stagePrev.classList.add('hidden');
   playerWrap.classList.remove('hidden');
+  $('vid-buffering')?.classList.remove('hidden');
   window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  state.history = [{ title: d.title, poster: d.poster, slug: d.slug, subjectId: d.subjectId, rating: d.rating, year: d.year, genre: d.genre, type: d.type, badge: d.badge }, ...state.history.filter(x => x.slug !== d.slug)].slice(0, 30);
+  localStorage.setItem('ma2z_history', JSON.stringify(state.history));
 
   const prevT = keepTime ? (vid.currentTime || 0) : 0;
 
@@ -1225,6 +1307,9 @@ async function playNow(keepTime = false, fromPop = false) {
       vid.playbackRate = state.speed;
       if (prevT) vid.currentTime = prevT;
     };
+    vid.onwaiting = () => $('vid-buffering')?.classList.remove('hidden');
+    vid.oncanplay = () => $('vid-buffering')?.classList.add('hidden');
+    vid.onplaying = () => { $('vid-buffering')?.classList.add('hidden'); $('center-play-ico').innerHTML = PAUSE_SVG; scheduleControlsHide(); };
     vid.onplay = () => { $('center-play-ico').innerHTML = PAUSE_SVG; scheduleControlsHide(); };
     vid.onpause = () => { $('center-play-ico').innerHTML = PLAY_SVG; showControlsUI(false); };
     vid.onended = () => {
@@ -1233,13 +1318,15 @@ async function playNow(keepTime = false, fromPop = false) {
       }
     };
     vid.onerror = () => {
+      $('vid-buffering')?.classList.add('hidden');
       if (!state.triedFallback) {
         state.triedFallback = true;
         state.playMode = state.playMode === 'php' ? 'api' : 'php';
-        toast(`Switching server...`);
         playNow(true, true);
+      } else if (window.MA2ZApp?.playVideo) {
+        launchExoPlayer();
       } else {
-        toast('Stream error — Tap slider icon to switch server');
+        toast('Stream error — Try switching quality or ExoPlayer');
       }
     };
 
@@ -1251,6 +1338,7 @@ async function playNow(keepTime = false, fromPop = false) {
     }
     showControlsUI(true);
   } catch (e) {
+    $('vid-buffering')?.classList.add('hidden');
     toast(e.message);
   }
 }
@@ -1458,12 +1546,6 @@ function cycleVideoFit() {
   if ($('vid')) $('vid').style.objectFit = next;
   toast(`Video Fit: ${next}`);
 }
-function toggleSleepTimer() {
-  if (state.sleepTimerId) { clearTimeout(state.sleepTimerId); state.sleepTimerId = null; toast('Sleep Timer Off'); return; }
-  state.sleepTimerId = setTimeout(() => { $('vid')?.pause(); toast('Sleep Timer: Paused'); }, 30 * 60 * 1000);
-  toast('Sleep Timer: 30 min set');
-}
-function togglePiP() { const v = $('vid'); if (document.pictureInPictureElement) document.exitPictureInPicture(); else v?.requestPictureInPicture?.().catch(() => toast('PiP unavailable')); }
 function toggleFullscreen() { const el = $('custom-player'); if (!document.fullscreenElement) el?.requestFullscreen?.(); else document.exitFullscreen?.(); }
 function exitPlayerBack() {
   $('vid')?.pause();
@@ -1579,10 +1661,7 @@ async function openDownloadModal(epOverride = null) {
       if (window.MA2ZApp) {
         return `<button onclick="triggerAppDownload(${idx})"
           class="w-full px-4 py-3.5 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/15 flex items-center justify-between text-sm text-white transition">
-          <span class="flex items-center gap-2.5 font-bold">
-            <svg class="w-4 h-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-            ${esc(o.resLabel)}
-          </span>
+          <span class="flex items-center gap-2.5 font-bold">↓ ${esc(o.resLabel)}</span>
           <span class="text-xs text-gray-400 font-medium">${esc(o.sizeTxt)}</span>
         </button>`;
       }
@@ -1590,10 +1669,7 @@ async function openDownloadModal(epOverride = null) {
       return `
         <a href="${esc(proxyDl)}" download="${esc(o.fileName)}" onclick="recordDownloadItem()"
           class="w-full px-4 py-3.5 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/15 flex items-center justify-between text-sm text-white transition">
-          <span class="flex items-center gap-2.5 font-bold">
-            <svg class="w-4 h-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-            ${esc(o.resLabel)}
-          </span>
+          <span class="flex items-center gap-2.5 font-bold">↓ ${esc(o.resLabel)}</span>
           <span class="text-xs text-gray-400 font-medium">${esc(o.sizeTxt)}</span>
         </a>
       `;
@@ -1627,7 +1703,7 @@ function toggleWL() {
   if (idx > -1) { state.watchlist.splice(idx, 1); toast('Removed from Watchlist'); }
   else { state.watchlist.unshift({ title: d.title, poster: d.poster, slug: d.slug, subjectId: d.subjectId, rating: d.rating, year: d.year, genre: d.genre, type: d.type, badge: d.badge }); toast('Added to Watchlist'); }
   localStorage.setItem('ma2z_watchlist', JSON.stringify(state.watchlist));
-  $('wl-btn').textContent = idx > -1 ? '+ Add to Watchlist' : '✓ In Watchlist';
+  $('wl-btn').textContent = idx > -1 ? '+ Watchlist' : '✓ Saved';
 }
 
 function shareTitle() {
@@ -1842,7 +1918,7 @@ document.addEventListener('keydown', (e) => {
 
 (async function boot() {
   applyPrefs();
-  if (!window.MA2ZApp && location.hostname !== 'appassets.androidplatform.net') {
+  if (!window.MA2ZApp && !location.hostname.startsWith('127.0.0.1')) {
     try {
       const r = await fetch('admin_api.php?action=public&t=' + Date.now());
       const d = await r.json();
@@ -1856,8 +1932,9 @@ document.addEventListener('keydown', (e) => {
   const startTab = params.get('tab') || 'home';
 
   if (watchSlug) {
-    history.replaceState({ view: 'detail', slug: watchSlug, item: { slug: watchSlug, title: 'Loading...' } }, '', location.href);
-    openDetail({ slug: watchSlug, title: 'Loading...' }, false, true);
+    const item = getMetaItem(watchSlug);
+    history.replaceState({ view: 'detail', slug: watchSlug, item }, '', location.href);
+    openDetail(item, false, true);
   } else {
     go(startTab, { replace: true });
   }
@@ -1865,3 +1942,4 @@ document.addEventListener('keydown', (e) => {
 </script>
 </body>
 </html>
+``
