@@ -190,7 +190,7 @@ const state = {
     site_name: 'MOVIE A2Z',
     accent_color: '#e50914',
     api_base: 'https://cpapi.devzar.dpdns.org/api/public/v1',
-    default_server: 'api',
+    default_server: 'php',
     maintenance: false,
     maintenance_msg: 'Site is under maintenance.',
     ads: { enabled: false, home_html: '', home_img: '', home_link: '', player_html: '', player_img: '', player_link: '', direct_pop_url: '', pop_cooldown_min: 10 },
@@ -225,7 +225,7 @@ const state = {
   streamKey: '',
   activeRes: '',
   availableRes: ['1080', '720', '480', '360'],
-  playMode: 'api',
+  playMode: 'php',
   triedFallback: false,
   isPlaying: false,
   speed: 1,
@@ -316,7 +316,7 @@ function applyConfigToDOM() {
   }
   document.title = `${full} — Watch Movies, Series & Anime`;
   $('admin-custom-css').textContent = c.admin_patch?.custom_css || '';
-  state.playMode = c.default_server === 'php' ? 'php' : 'api';
+  state.playMode = c.default_server === 'api' ? 'api' : 'php';
   applySiteCodePatches();
 }
 
@@ -1130,7 +1130,7 @@ function pickQuality(v) {
 function switchSrvMode() {
   state.playMode = state.playMode === 'php' ? 'api' : 'php';
   state.triedFallback = false;
-  toast(`Server: ${state.playMode === 'api' ? 'API' : 'DIRECT'}`);
+  toast(`Server: ${state.playMode === 'api' ? 'API' : 'LOCAL'}`);
   if (state.isPlaying) playNow(true);
 }
 
@@ -1146,7 +1146,11 @@ async function resolveStreamUrl(epOverride = null) {
     const sources = s.sources || [];
     const match = state.activeRes ? sources.find(x => String(x.resolution).includes(state.activeRes)) || sources[0] : sources[0];
     const raw = match?.url || s.direct_play_url || '';
-    if (raw) return window.MA2ZApp ? raw : `proxy.php?url=${encodeURIComponent(raw)}`;
+    if (raw) {
+      const port = window.MA2ZApp?.getProxyPort?.() || 0;
+      if (port > 0) return `http://127.0.0.1:${port}/?url=${encodeURIComponent(raw)}`;
+      return window.MA2ZApp ? raw : `proxy.php?url=${encodeURIComponent(raw)}`;
+    }
   }
 
   const base = (state.config.api_base || 'https://cpapi.devzar.dpdns.org/api/public/v1').replace(/\/+$/, '');
@@ -1396,7 +1400,7 @@ function togglePlayerMenu(kind) {
             ${opts.map(o => `<button onclick="pickQuality('${o.v}'); $('player-menu-pop').classList.add('hidden')" class="py-1.5 rounded-xl font-mono ${state.activeRes===o.v ? 'bg-accent text-white font-bold' : 'bg-white/5 hover:bg-white/10'}">${o.l}</button>`).join('')}
           </div>
         </div>
-        <button onclick="switchSrvMode(); $('player-menu-pop').classList.add('hidden')" class="w-full py-2 rounded-xl bg-white/10 font-semibold">Switch Server (Now: <b>${state.playMode==='api'?'API':'DIRECT'}</b>)</button>
+        <button onclick="switchSrvMode(); $('player-menu-pop').classList.add('hidden')" class="w-full py-2 rounded-xl bg-white/10 font-semibold">Switch Server (Now: <b>${state.playMode==='api'?'API':'LOCAL'}</b>)</button>
       </div>`;
   }
 }
