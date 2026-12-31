@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
@@ -25,6 +26,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -44,12 +46,17 @@ import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+import androidx.webkit.WebViewAssetLoader;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
@@ -66,7 +73,7 @@ import okhttp3.Response;
 
 public class MainActivity extends AppCompatActivity implements DownloadRepository.Listener {
 
-    private static final String DEFAULT_SITE_URL = "https://moviea2z.infinityfreeapp.com/";
+    private static final String DEFAULT_SITE_URL = "https://appassets.androidplatform.net/assets/index.html";
     private static final String APP_PATCHES_URL = "https://ss-viral-zone-default-rtdb.firebaseio.com/ma2z_app_patches.json";
     private static final String PREF_PATCHES = "ma2z_app_patches_cache";
     private static final long AUTO_SYNC_MS = 30000L;
@@ -128,7 +135,10 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
         currentSiteUrl = sp.getString("site_url", DEFAULT_SITE_URL);
-        if (currentSiteUrl.isEmpty()) currentSiteUrl = DEFAULT_SITE_URL;
+        if (currentSiteUrl.isEmpty() || currentSiteUrl.contains("infinityfreeapp.com")) {
+            currentSiteUrl = DEFAULT_SITE_URL;
+            sp.edit().putString("site_url", DEFAULT_SITE_URL).apply();
+        }
         lastPatchesRaw = sp.getString("raw_json", "");
 
         webContainer = findViewById(R.id.webContainer);
@@ -177,8 +187,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             bottomNav.setSelectedItemId(R.id.nav_home);
             webContainer.setVisibility(View.VISIBLE);
             downloadsContainer.setVisibility(View.GONE);
-            String base = currentSiteUrl.endsWith("/") ? currentSiteUrl : (currentSiteUrl + "/");
-            webView.loadUrl(base + "?watch=" + Uri.encode(openSlug));
+            String sep = currentSiteUrl.contains("?") ? "&" : "?";
+            webView.loadUrl(currentSiteUrl + sep + "watch=" + Uri.encode(openSlug));
         }
     }
 
@@ -230,7 +240,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                     JSONObject cfg = root.optJSONObject("config");
                     if (cfg != null) {
                         String newUrl = cfg.optString("site_url", "").trim();
-                        if (!newUrl.isEmpty() && newUrl.startsWith("http")) {
+                        if (!newUrl.isEmpty() && newUrl.startsWith("http") && !newUrl.contains("infinityfreeapp.com")) {
                             sp.edit().putString("site_url", newUrl).apply();
                             if (!newUrl.equals(currentSiteUrl)) {
                                 currentSiteUrl = newUrl;
@@ -616,6 +626,10 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
+        final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
+
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -678,6 +692,11 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return assetLoader.shouldInterceptRequest(request.getUrl());
+            }
+
+            @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 webProgressBar.setVisibility(View.VISIBLE);
             }
@@ -715,7 +734,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if (url.contains("moviea2z.infinityfreeapp.com") || url.contains("cpapi.devzar.dpdns.org")) {
+                if (url.contains("appassets.androidplatform.net") || url.contains("moviea2z.infinityfreeapp.com") || url.contains("cpapi.devzar.dpdns.org")) {
                     if (isDirectDownloadUrl(url) && !url.contains("watch=")) {
                         grabPageMetaAndDownload(url);
                         return true;
@@ -881,7 +900,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "2.8";
+            return "2.9";
         }
 
         @JavascriptInterface
@@ -923,6 +942,25 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 repo.enqueueBatch(jsonArrayStr);
                 Toast.makeText(MainActivity.this, "Episodes added to Download Queue!", Toast.LENGTH_SHORT).show();
             });
+        }
+
+        @JavascriptInterface
+        public void fetchSub(String subUrl) {
+            new Thread(() -> {
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(subUrl).openConnection();
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0");
+                    InputStream is = c.getInputStream();
+                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                    byte[] b = new byte[4096];
+                    int n;
+                    while ((n = is.read(b)) != -1) buf.write(b, 0, n);
+                    is.close();
+                    String b64 = Base64.encodeToString(buf.toByteArray(), Base64.NO_WRAP);
+                    runOnUiThread(() -> webView.evaluateJavascript("if(window.__onMa2zSub) window.__onMa2zSub('" + b64 + "');", null));
+                } catch (Exception ignored) {
+                }
+            }).start();
         }
 
         @JavascriptInterface
