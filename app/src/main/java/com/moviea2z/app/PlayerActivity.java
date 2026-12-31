@@ -692,8 +692,9 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         Map<String, String> headers = new HashMap<>();
-        headers.put("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36");
-        headers.put("Referer", "https://moviea2z.infinityfreeapp.com/");
+        headers.put("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
+        headers.put("Referer", "https://movieboxhd.net/");
+        headers.put("Origin", "https://movieboxhd.net");
 
         if (!isOffline) {
             try {
