@@ -53,15 +53,23 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -107,6 +115,12 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private WebChromeClient.CustomViewCallback customViewCallback = null;
     private FrameLayout fullscreenContainer = null;
 
+    private ServerSocket localProxyServer;
+    private volatile int localProxyPort = 0;
+    private volatile boolean proxyRunning = false;
+    private ExecutorService proxyExecutor;
+    private OkHttpClient streamClient;
+
     private final ExecutorService netExecutor = Executors.newSingleThreadExecutor();
     private final OkHttpClient syncClient = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -132,6 +146,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         showLastCrashIfAny();
         requestNotifPermissionIfNeeded();
         repo = DownloadRepository.getInstance(this);
+        startLocalProxy();
 
         SharedPreferences sp = getSharedPreferences(PREF_PATCHES, MODE_PRIVATE);
         currentSiteUrl = sp.getString("site_url", DEFAULT_SITE_URL);
@@ -171,6 +186,124 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         webView.loadUrl(currentSiteUrl);
         fetchRemoteAppPatches(true);
         handleExtraIntent(getIntent());
+    }
+
+    private void startLocalProxy() {
+        try {
+            streamClient = new OkHttpClient.Builder()
+                    .connectTimeout(20, TimeUnit.SECONDS)
+                    .readTimeout(60, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .build();
+            proxyExecutor = Executors.newCachedThreadPool();
+            InetAddress loop = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
+            localProxyServer = new ServerSocket(0, 50, loop);
+            localProxyPort = localProxyServer.getLocalPort();
+            proxyRunning = true;
+            proxyExecutor.execute(() -> {
+                while (proxyRunning && localProxyServer != null && !localProxyServer.isClosed()) {
+                    try {
+                        Socket client = localProxyServer.accept();
+                        proxyExecutor.execute(() -> handleProxyClient(client));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void handleProxyClient(Socket client) {
+        try {
+            client.setSoTimeout(30000);
+            BufferedReader br = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+            String reqLine = br.readLine();
+            if (reqLine == null || reqLine.isEmpty()) return;
+
+            String rangeHeader = null;
+            String line;
+            while ((line = br.readLine()) != null && !line.isEmpty()) {
+                if (line.toLowerCase(Locale.US).startsWith("range:")) {
+                    rangeHeader = line.substring(6).trim();
+                }
+            }
+
+            String[] parts = reqLine.split(" ");
+            if (parts.length < 2) return;
+            String method = parts[0];
+            String path = parts[1];
+
+            OutputStream out = client.getOutputStream();
+            if ("OPTIONS".equalsIgnoreCase(method)) {
+                String opt = "HTTP/1.1 204 No Content\r\n" +
+                        "Access-Control-Allow-Origin: *\r\n" +
+                        "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
+                        "Access-Control-Allow-Headers: Range, Content-Type\r\n" +
+                        "Connection: close\r\n\r\n";
+                out.write(opt.getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                return;
+            }
+
+            String targetUrl = Uri.parse("http://127.0.0.1" + path).getQueryParameter("url");
+            if (targetUrl == null || (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))) {
+                out.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                return;
+            }
+
+            Request.Builder rb = new Request.Builder()
+                    .url(targetUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+                    .header("Referer", "https://movieboxhd.net/")
+                    .header("Origin", "https://movieboxhd.net");
+
+            if (rangeHeader != null && !rangeHeader.isEmpty()) {
+                rb.header("Range", rangeHeader);
+            }
+            if ("HEAD".equalsIgnoreCase(method)) {
+                rb.head();
+            }
+
+            try (Response res = streamClient.newCall(rb.build()).execute()) {
+                int code = res.code();
+                String msg = (code == 206) ? "Partial Content" : (code == 200 ? "OK" : res.message());
+                if (msg == null || msg.isEmpty()) msg = "OK";
+
+                StringBuilder hdr = new StringBuilder();
+                hdr.append("HTTP/1.1 ").append(code).append(" ").append(msg).append("\r\n");
+                hdr.append("Access-Control-Allow-Origin: *\r\n");
+                hdr.append("Accept-Ranges: bytes\r\n");
+                hdr.append("Connection: close\r\n");
+
+                String ct = res.header("Content-Type");
+                if (ct != null) hdr.append("Content-Type: ").append(ct).append("\r\n");
+                String cl = res.header("Content-Length");
+                if (cl != null) hdr.append("Content-Length: ").append(cl).append("\r\n");
+                String cr = res.header("Content-Range");
+                if (cr != null) hdr.append("Content-Range: ").append(cr).append("\r\n");
+                hdr.append("\r\n");
+
+                out.write(hdr.toString().getBytes(StandardCharsets.US_ASCII));
+
+                if (!"HEAD".equalsIgnoreCase(method) && res.body() != null) {
+                    InputStream is = res.body().byteStream();
+                    byte[] buf = new byte[32 * 1024];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                out.flush();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                client.close();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     @Override
@@ -637,7 +770,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        settings.setUserAgentString("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36");
+        settings.setUserAgentString("Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
 
         final float playerTouchZonePx = 280f * getResources().getDisplayMetrics().density;
@@ -886,6 +1019,11 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
     @Override
     protected void onDestroy() {
+        proxyRunning = false;
+        if (localProxyServer != null) {
+            try { localProxyServer.close(); } catch (Throwable ignored) {}
+        }
+        if (proxyExecutor != null) proxyExecutor.shutdownNow();
         syncHandler.removeCallbacksAndMessages(null);
         netExecutor.shutdownNow();
         repo.removeListener(this);
@@ -900,7 +1038,12 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "2.9";
+            return "3.0";
+        }
+
+        @JavascriptInterface
+        public int getProxyPort() {
+            return localProxyPort;
         }
 
         @JavascriptInterface
@@ -949,7 +1092,9 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             new Thread(() -> {
                 try {
                     HttpURLConnection c = (HttpURLConnection) new URL(subUrl).openConnection();
-                    c.setRequestProperty("User-Agent", "Mozilla/5.0");
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
+                    c.setRequestProperty("Referer", "https://movieboxhd.net/");
+                    c.setRequestProperty("Origin", "https://movieboxhd.net");
                     InputStream is = c.getInputStream();
                     ByteArrayOutputStream buf = new ByteArrayOutputStream();
                     byte[] b = new byte[4096];
