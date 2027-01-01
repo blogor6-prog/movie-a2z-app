@@ -141,13 +141,15 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private PlayerView inlinePlayerView;
     private ProgressBar inlineSpinner;
     private ExoPlayer inlineExo;
+    private DefaultHttpDataSource.Factory inlineHttpFactory;
     private TextView btnInlineSpeed;
     private TextView btnInlineFit;
     private TextView btnInlineFs;
     private boolean isInlineFullscreen = false;
     private String currentInlineUrl = "";
     private String currentInlineSub = "";
-    private boolean inlineTriedProxy = false;
+    private String currentInlineFallback = "";
+    private int inlineAttempt = 0;
     private final float[] inlineSpeeds = {1.0f, 1.25f, 1.5f, 2.0f, 0.75f};
     private int inlineSpeedIdx = 0;
     private final int[] inlineFits = {
@@ -280,7 +282,6 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         inlineSpinner.setVisibility(View.GONE);
         inlinePlayerBox.addView(inlineSpinner);
 
-        // Top Left Back Button
         TextView btnBack = makeOverlayBtn("‹", d);
         FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(
                 Math.round(36 * d), Math.round(36 * d), Gravity.TOP | Gravity.START);
@@ -297,7 +298,6 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         });
         inlinePlayerBox.addView(btnBack);
 
-        // Top Right Controls (Speed, Fit, Fullscreen)
         LinearLayout topRight = new LinearLayout(this);
         topRight.setOrientation(LinearLayout.HORIZONTAL);
         FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(
@@ -357,18 +357,23 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         return tv;
     }
 
+    private void applyInlineHeaders(boolean withReferer) {
+        if (inlineHttpFactory == null) return;
+        Map<String, String> headers = new HashMap<>();
+        headers.put("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+        if (withReferer) {
+            headers.put("Referer", "https://movieboxhd.net/");
+        }
+        inlineHttpFactory.setDefaultRequestProperties(headers);
+    }
+
     private void ensureInlineExo() {
         if (inlineExo != null) return;
-        Map<String, String> headers = new HashMap<>();
-        headers.put("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
-        headers.put("Referer", "https://movieboxhd.net/");
-        headers.put("Origin", "https://movieboxhd.net");
-
-        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+        inlineHttpFactory = new DefaultHttpDataSource.Factory()
                 .setConnectTimeoutMs(12000)
                 .setReadTimeoutMs(20000)
-                .setAllowCrossProtocolRedirects(true)
-                .setDefaultRequestProperties(headers);
+                .setAllowCrossProtocolRedirects(true);
+        applyInlineHeaders(false);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(8000, 25000, 700, 1500)
@@ -376,7 +381,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         inlineExo = new ExoPlayer.Builder(this)
                 .setLoadControl(loadControl)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, httpFactory)))
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, inlineHttpFactory)))
                 .build();
 
         inlinePlayerView.setPlayer(inlineExo);
@@ -395,12 +400,18 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
-                inlineSpinner.setVisibility(View.GONE);
-                if (!inlineTriedProxy && !currentInlineUrl.isEmpty() && !currentInlineUrl.startsWith("http://127.0.0.1")) {
-                    inlineTriedProxy = true;
+                inlineAttempt++;
+                if (inlineAttempt == 1 && !currentInlineUrl.isEmpty()) {
+                    applyInlineHeaders(true);
+                    startInlineMedia(currentInlineUrl, currentInlineSub);
+                } else if (inlineAttempt == 2 && !currentInlineUrl.isEmpty()) {
                     String proxied = "http://127.0.0.1:" + localProxyPort + "/?url=" + Uri.encode(currentInlineUrl);
                     startInlineMedia(proxied, currentInlineSub);
+                } else if (inlineAttempt == 3 && !currentInlineFallback.isEmpty()) {
+                    applyInlineHeaders(true);
+                    startInlineMedia(currentInlineFallback, currentInlineSub);
                 } else {
+                    inlineSpinner.setVisibility(View.GONE);
                     Toast.makeText(MainActivity.this, "Video error: " + error.getMessage(), Toast.LENGTH_SHORT).show();
                 }
             }
@@ -414,7 +425,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
         MediaItem.Builder mb = new MediaItem.Builder().setUri(Uri.parse(url));
         if (subUrl != null && !subUrl.isEmpty()) {
-            String mime = subUrl.toLowerCase(Locale.US).contains(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
+            String mime = subUrl.toLowerCase(Locale.US).contains("vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
             MediaItem.SubtitleConfiguration sub = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
                     .setMimeType(mime)
                     .setLanguage("en")
@@ -571,9 +582,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
             Request.Builder rb = new Request.Builder()
                     .url(targetUrl)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-                    .header("Referer", "https://movieboxhd.net/")
-                    .header("Origin", "https://movieboxhd.net");
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                    .header("Referer", "https://movieboxhd.net/");
 
             if (rangeHeader != null && !rangeHeader.isEmpty()) {
                 rb.header("Range", rangeHeader);
@@ -901,7 +911,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         if (url == null) return false;
         String u = url.toLowerCase();
         return u.contains(".mp4") || u.contains(".mkv") || u.contains("hakunaymatata")
-                || u.contains("/play") || u.contains("proxy.php") || u.contains("download=");
+                || u.contains("/api/media/") || u.contains("proxy.php") || u.contains("download=");
     }
 
     private void grabPageMetaAndDownload(String url) {
@@ -1031,7 +1041,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if (url.startsWith("http://127.0.0.1") || url.contains("cpapi.devzar.dpdns.org")) {
+                if (url.startsWith("http://127.0.0.1") || url.contains("chitrobox.xviberx.workers.dev")) {
                     return false;
                 }
                 if (isDirectDownloadUrl(url)) {
@@ -1188,17 +1198,20 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
     public class WebAppBridge {
         @JavascriptInterface public boolean isApp() { return true; }
-        @JavascriptInterface public String getAppVersion() { return "4.0"; }
+        @JavascriptInterface public String getAppVersion() { return "5.0"; }
         @JavascriptInterface public int getProxyPort() { return localProxyPort; }
         @JavascriptInterface public String getLastProxyError() { return lastProxyError; }
         @JavascriptInterface public void setSwipeLock(boolean lock) { blockSwipeRefresh = lock; }
 
         @JavascriptInterface
-        public void playInline(String url, String title, String subUrl) {
+        public void playInline(String url, String title, String subUrl, String fallbackUrl) {
             runOnUiThread(() -> {
                 currentInlineUrl = DownloadRepository.normalizeUrl(url);
                 currentInlineSub = subUrl != null ? subUrl : "";
-                inlineTriedProxy = false;
+                currentInlineFallback = fallbackUrl != null ? fallbackUrl : "";
+                inlineAttempt = 0;
+                ensureInlineExo();
+                applyInlineHeaders(false);
                 startInlineMedia(currentInlineUrl, currentInlineSub);
             });
         }
@@ -1261,9 +1274,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             new Thread(() -> {
                 try {
                     HttpURLConnection c = (HttpURLConnection) new URL(subUrl).openConnection();
-                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
-                    c.setRequestProperty("Referer", "https://movieboxhd.net/");
-                    c.setRequestProperty("Origin", "https://movieboxhd.net");
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0");
                     InputStream is = c.getInputStream();
                     ByteArrayOutputStream buf = new ByteArrayOutputStream();
                     byte[] b = new byte[4096];
