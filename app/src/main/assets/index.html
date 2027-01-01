@@ -112,7 +112,7 @@
         </div>
 
         <div class="space-y-2.5">
-          <span class="block text-[11px] font-bold tracking-widest text-gray-400 uppercase">POPULAR &amp; TRENDING</span>
+          <span class="block text-[11px] font-bold tracking-widest text-gray-400 uppercase">POPULAR &amp; DUBBED</span>
           <div id="popular-search-pills" class="flex flex-wrap gap-2">
             <button onclick="quickSearch('Avatar')" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-medium text-gray-100 transition">Avatar</button>
             <button onclick="quickSearch('Inception')" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-medium text-gray-100 transition">Inception</button>
@@ -211,7 +211,7 @@ const itemMap = new Map();
 let regIdx = 0;
 function regItem(obj) { const k = `i_${++regIdx}`; itemMap.set(k, obj); return k; }
 
-const CHITRO_ORIGIN = 'https://chitrobox.xviberx.workers.dev';
+const CHITRO_API = 'https://chitrobox.xviberx.workers.dev/api';
 const DEFAULT_PREFS = {
   perf: 'auto',
   tvMode: 'auto',
@@ -226,7 +226,8 @@ const state = {
   config: {
     site_name: 'MOVIE A2Z',
     accent_color: '#e50914',
-    api_base: CHITRO_ORIGIN + '/api',
+    api_base: 'https://cpapi.devzar.dpdns.org/api/public/v1',
+    default_server: 'php',
     maintenance: false,
     maintenance_msg: 'Site is under maintenance.',
     ads: { enabled: false, home_html: '', home_img: '', home_link: '', player_html: '', player_img: '', player_link: '', direct_pop_url: '', pop_cooldown_min: 10 },
@@ -240,6 +241,7 @@ const state = {
   downloads: JSON.parse(localStorage.getItem('ma2z_downloads') || '[]'),
   recentSearches: JSON.parse(localStorage.getItem('ma2z_recent_searches') || '[]'),
   metaCache: JSON.parse(localStorage.getItem('ma2z_meta_cache') || '{}'),
+  epProgress: JSON.parse(localStorage.getItem('ma2z_ep_prog') || '{}'),
   tab: 'home',
   savedScrollY: 0,
   heroItems: [],
@@ -267,6 +269,8 @@ const state = {
   batchBusy: false,
   subList: [],
   activeSubUrl: '',
+  playMode: 'php',
+  triedFallback: false,
   isPlaying: false,
   isScrubbing: false,
   speed: 1,
@@ -314,7 +318,7 @@ function esc(s = '') {
 
 function slugToTitle(slug = '') {
   const clean = String(slug).replace(/-[A-Za-z0-9]{8,14}$/, '').replace(/[-_]+/g, ' ').trim();
-  if (!clean || /^\d+$/.test(clean)) return 'Movie A2Z';
+  if (!clean) return 'Movie A2Z';
   return clean.replace(/\b\w/g, c => c.toUpperCase());
 }
 
@@ -329,7 +333,7 @@ function saveMetaCache(slug, meta) {
 function getMetaItem(slug) {
   const c = state.metaCache[slug];
   if (c && c.title) return { slug, ...c };
-  return { slug, subjectId: /^\d+$/.test(slug) ? slug : '', title: slugToTitle(slug), poster: '' };
+  return { slug, title: slugToTitle(slug), poster: '' };
 }
 
 function openNativeDownloads() {
@@ -363,6 +367,34 @@ function applyPrefs() {
   }
 }
 
+function applySiteCodePatches() {
+  document.querySelectorAll('[data-sitepatch],[data-sitepatch-html],[data-sitepatch-js]').forEach(el => el.remove());
+  (state.config.site_patches || []).forEach(p => {
+    if (!p || p.enabled === false) return;
+    if (p.css && p.css.trim()) {
+      const st = document.createElement('style');
+      st.setAttribute('data-sitepatch', p.id || '');
+      st.textContent = p.css;
+      document.head.appendChild(st);
+    }
+    if (p.html && p.html.trim()) {
+      const target = (p.targetSelector && document.querySelector(p.targetSelector)) || document.body;
+      const wrap = document.createElement('div');
+      wrap.setAttribute('data-sitepatch-html', p.id || '');
+      wrap.innerHTML = p.html;
+      target.appendChild(wrap);
+    }
+    if (p.js && p.js.trim()) {
+      try {
+        const sc = document.createElement('script');
+        sc.setAttribute('data-sitepatch-js', p.id || '');
+        sc.textContent = p.js;
+        document.body.appendChild(sc);
+      } catch (err) {}
+    }
+  });
+}
+
 function applyConfigToDOM() {
   const c = state.config;
   document.documentElement.style.setProperty('--accent', c.accent_color || '#e50914');
@@ -374,27 +406,26 @@ function applyConfigToDOM() {
   }
   document.title = `${full} — Watch Movies, Series & Anime`;
   $('admin-custom-css').textContent = c.admin_patch?.custom_css || '';
+  state.playMode = c.default_server === 'api' ? 'api' : 'php';
+  applySiteCodePatches();
 }
 
 async function apiGet(path, cacheTtlMs = 0) {
   if (cacheTtlMs > 0) {
     try {
-      const raw = sessionStorage.getItem('cb_c_' + path);
+      const raw = sessionStorage.getItem('api_c_' + path);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Date.now() - parsed.t < cacheTtlMs) return parsed.d;
       }
     } catch {}
   }
-  const base = (state.config.api_base || CHITRO_ORIGIN + '/api').replace(/\/+$/, '');
+  const base = (state.config.api_base || 'https://cpapi.devzar.dpdns.org/api/public/v1').replace(/\/+$/, '');
   const r = await fetch(`${base}${path}`);
-  const j = await r.json();
-  if (!r.ok || !j.ok) {
-    throw new Error(j?.error?.message || `HTTP ${r.status}`);
-  }
-  const d = j.data;
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const d = await r.json();
   if (cacheTtlMs > 0) {
-    try { sessionStorage.setItem('cb_c_' + path, JSON.stringify({ t: Date.now(), d })); } catch {}
+    try { sessionStorage.setItem('api_c_' + path, JSON.stringify({ t: Date.now(), d })); } catch {}
   }
   return d;
 }
@@ -406,6 +437,49 @@ function decChitro(blob, key) {
     out += String.fromCharCode(raw.charCodeAt(i) ^ key.charCodeAt(i % key.length));
   }
   return out;
+}
+
+async function chitroStreamFallback(sid, se, ep) {
+  if (!sid) return null;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 5000);
+    const [infoRes, playerHtml] = await Promise.all([
+      fetch(`${CHITRO_API}/streams/${encodeURIComponent(sid)}?season=${se}&episode=${ep}`, { signal: ctrl.signal }).then(r => r.json()).catch(() => null),
+      fetch(`${CHITRO_API}/player/${encodeURIComponent(sid)}?season=${se}&episode=${ep}`, { signal: ctrl.signal }).then(r => r.ok ? r.text() : '').catch(() => '')
+    ]);
+    clearTimeout(t);
+    const sources = [];
+    if (playerHtml) {
+      const m = playerHtml.match(/const DATA=(\{.*?\});/);
+      if (m) {
+        const parsed = JSON.parse(m[1]);
+        (parsed.streams || []).forEach(es => {
+          if (es.resolution && !String(es.resolution).includes(',') && es.b && es.k) {
+            sources.push({
+              resolution: es.resolution,
+              url: decChitro(es.b, es.k),
+              fallbackUrl: `${CHITRO_API}/media/${encodeURIComponent(sid)}?season=${se}&episode=${ep}&resolution=${encodeURIComponent(es.resolution)}`,
+              size: 0
+            });
+          }
+        });
+      }
+    }
+    if (!sources.length && infoRes?.ok && infoRes.data?.hasResource) {
+      (infoRes.data.streams || []).forEach(s => {
+        if (!s.vipLocked && s.resolution) {
+          sources.push({
+            resolution: s.resolution,
+            url: `${CHITRO_API}/media/${encodeURIComponent(sid)}?season=${se}&episode=${ep}&resolution=${encodeURIComponent(s.resolution)}`,
+            size: s.sizeBytes || 0
+          });
+        }
+      });
+    }
+    if (sources.length) return { has_resource: true, sources, direct_play_url: sources[0].url };
+  } catch {}
+  return null;
 }
 
 function applyCinePatch(item) {
@@ -425,16 +499,16 @@ function applyCinePatch(item) {
 
 function norm(raw) {
   if (!raw) return null;
-  const title = raw.title || raw.name || 'Untitled';
-  const poster = raw.poster || raw.poster_url || raw.cover?.url || '';
-  const subjectId = raw.id || raw.subjectId || raw.subject_id || '';
-  const slug = raw.detailPath || raw.slug || subjectId || '';
-  const rating = raw.imdbRating != null ? String(raw.imdbRating) : (raw.rating || '');
-  const year = raw.releaseDate ? String(raw.releaseDate).slice(0, 4) : (raw.year || '');
-  const genre = Array.isArray(raw.genre) ? raw.genre.join(', ') : (raw.genre || '');
+  const title = raw.name || raw.title || raw.base_title || 'Untitled';
+  const poster = raw.poster_url || raw.cover?.url || raw.poster || raw.image || '';
+  const slug = raw.slug || raw.detail_path || raw.detailPath || '';
+  const subjectId = raw.subject_id || raw.subjectId || '';
+  const rating = raw.rating || raw.imdbRatingValue || raw.imdb_rating || '';
+  const year = raw.year || (raw.releaseDate ? String(raw.releaseDate).slice(0, 4) : '');
+  const genre = raw.genre || '';
   const type = raw.type || (raw.subjectType === 2 ? 'series' : 'movie');
-  const subs = Array.isArray(raw.subtitleLanguages) ? raw.subtitleLanguages : [];
-  let badge = raw.badge || (subs.includes('bn') ? 'Bengali Sub' : '');
+  let badge = raw.language || raw.audio || raw.badge || (raw.dub ? 'Hindi' : '') || '';
+  if (badge.length > 10) badge = badge.split(',')[0];
   return applyCinePatch({ title, poster, slug, subjectId, rating, year, genre, type, badge });
 }
 
@@ -569,11 +643,16 @@ function go(tab, opts = {}) {
 
   if (tab === 'home') loadHome();
   else if (tab === 'movies' || tab === 'series' || tab === 'anime') {
-    state.browse = { type: tab, sort: opts.sort || 'foryou', genre: '', country: '', year: '', page: 1, items: [], hasMore: true, loading: false };
+    state.browse = { type: tab, sort: opts.sort || 'foryou', genre: opts.genre || '', country: opts.country || '', year: '', page: 1, items: [], hasMore: true, loading: false };
     loadBrowse(false);
   }
   else if (tab === 'watchlist') renderLibrary();
   else if (tab === 'settings') renderSettings();
+}
+
+function quickCat(type, genre = '', country = '') {
+  if (type === 'search') { openSearchOverlay(); quickSearch(genre); return; }
+  go(type, { genre, country });
 }
 
 function posterCard(item, rowMode = false, removable = false) {
@@ -625,39 +704,39 @@ async function loadHome() {
   const box = $('browse-view');
   box.innerHTML = `<div class="h-[68vh] skeleton"></div><div class="px-4 py-6 grid grid-cols-3 sm:grid-cols-6 gap-3">${Array(9).fill('<div class="aspect-[2/3] rounded-2xl skeleton"></div>').join('')}</div>`;
   try {
-    const [tr, hm] = await Promise.all([
-      apiGet('/trending?per_page=14', 120000).catch(() => ({})),
-      apiGet('/home', 120000).catch(() => ({ sections: [] }))
-    ]);
+    const data = await apiGet('/home', 120000);
+    const sections = data.sections || [];
+    if (!sections.length) throw new Error('Empty catalog');
+    const bannerSec = sections.find(s => /banner/i.test(s.section)) || sections[0];
 
-    if (tr.hotSearches?.length) {
-      const popBox = $('popular-search-pills');
-      if (popBox) {
-        popBox.innerHTML = tr.hotSearches.slice(0, 10).map(q =>
-          `<button data-t="${esc(q)}" onclick="quickSearch(this.dataset.t)" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-medium text-gray-100 transition">${esc(q)}</button>`
-        ).join('');
-      }
+    const pinned = (state.config.cine_patch || []).filter(p => p.pin_hero && !p.hidden).map(p => ({
+      title: p.title || p.slug, poster: p.poster, slug: p.slug, subjectId: p.subject_id || '', rating: p.rating || '', year: p.year || '', genre: p.genre || '', type: p.type || 'movie', badge: p.badge || 'Featured'
+    }));
+
+    let bannerItems = (bannerSec?.items || []).map(norm).filter(Boolean);
+    const otherSections = sections.filter(s => s !== bannerSec && s.items?.length);
+    const fallbackPool = otherSections.flatMap(s => (s.items || []).map(norm)).filter(i => i && i.poster);
+
+    if (state.config.admin_patch?.require_valid_hero_img) {
+      bannerItems = bannerItems.filter(i => i.poster && i.poster.startsWith('http'));
+      if (!bannerItems.length) bannerItems = fallbackPool;
     }
 
-    const sections = [];
-    (tr.categories || []).forEach(c => {
-      if (c.items?.length) sections.push({ title: c.name || 'Trending', items: c.items.map(norm).filter(Boolean) });
-    });
-
-    const secNames = ['Trending Now', 'Popular Right Now', 'New & Noteworthy', 'Worth Watching', 'Top Picks', 'Recommended'];
-    (hm.sections || []).forEach((s, idx) => {
-      if (s.items?.length) {
-        sections.push({ title: s.section || secNames[idx] || 'Featured', items: s.items.map(norm).filter(Boolean) });
-      }
-    });
-
-    const allPool = sections.flatMap(s => s.items).filter(i => i && i.poster);
-    state.heroItems = allPool.slice(0, 8);
+    state.heroItems = [...pinned, ...bannerItems].slice(0, 8);
     state.heroIndex = 0;
 
     box.innerHTML = `
       <section id="hero-box" class="relative w-full h-[68vh] sm:h-[78vh] min-h-[460px] overflow-hidden bg-[#0a0b10]"></section>
-      <div class="max-w-[1440px] mx-auto px-4 sm:px-8 -mt-6 relative z-10 space-y-7">
+      <div class="max-w-[1440px] mx-auto px-4 sm:px-8 -mt-6 relative z-10 space-y-6">
+        <div class="flex gap-2 overflow-x-auto no-scrollbar py-1">
+          <button onclick="quickCat('movies','Action')" class="shrink-0 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-semibold text-white">💥 Action</button>
+          <button onclick="quickCat('search','Hindi')" class="shrink-0 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-semibold text-white">🇮🇳 Hindi Dub</button>
+          <button onclick="quickCat('series','','Korea')" class="shrink-0 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-semibold text-white">🇰🇷 K-Drama</button>
+          <button onclick="quickCat('movies','Horror')" class="shrink-0 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-semibold text-white">👻 Horror</button>
+          <button onclick="quickCat('movies','Comedy')" class="shrink-0 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-semibold text-white">😂 Comedy</button>
+          <button onclick="quickCat('movies','Sci-Fi')" class="shrink-0 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-semibold text-white">🚀 Sci-Fi</button>
+          <button onclick="quickCat('anime')" class="shrink-0 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-accent border border-white/15 text-xs font-semibold text-white">🎌 Anime</button>
+        </div>
         ${renderAdSlot('home')}
         ${state.history.length ? `
           <section id="continue-watching-sec" class="space-y-3">
@@ -670,15 +749,16 @@ async function loadHome() {
             </div>
           </section>
         ` : ''}
-        ${sections.map((sec) => {
-          if (!sec.items.length) return '';
+        ${otherSections.map((sec) => {
+          const items = (sec.items || []).map(norm).filter(Boolean);
+          if (!items.length) return '';
           return `
             <section class="space-y-3">
               <div class="flex items-center justify-between">
-                <h2 class="font-display text-base sm:text-xl font-bold text-white flex items-center gap-2">🔥 ${esc(sec.title)}</h2>
+                <h2 class="font-display text-base sm:text-xl font-bold text-white flex items-center gap-2">🔥 ${esc(sec.section)}</h2>
               </div>
               <div class="flex gap-3 overflow-x-auto no-scrollbar pb-1">
-                ${sec.items.map(i => posterCard(i, true, false)).join('')}
+                ${items.map(i => posterCard(i, true, false)).join('')}
               </div>
             </section>
           `;
@@ -694,7 +774,16 @@ async function loadHome() {
       }, 6000);
     }
   } catch (e) {
-    box.innerHTML = `<div class="pt-36 text-center px-4 space-y-3"><p class="text-red-400">Failed to load catalog (${esc(e.message)})</p><button onclick="loadHome()" class="px-5 py-2.5 rounded-full bg-accent text-white text-xs font-bold">Retry</button></div>`;
+    box.innerHTML = `
+      <div class="pt-36 text-center px-6 space-y-4">
+        <div class="text-4xl">📡</div>
+        <h2 class="font-display text-xl font-bold text-white">কানেকশন পাওয়া যাচ্ছে না</h2>
+        <p class="text-gray-400 text-xs">${esc(e.message)} — ইন্টারনেট চেক করে আবার চেষ্টা করো অথবা অফলাইন ডাউনলোড দেখো।</p>
+        <div class="flex justify-center gap-3">
+          <button onclick="loadHome()" class="px-5 py-2.5 rounded-full bg-accent text-white text-xs font-bold">Retry</button>
+          <button onclick="openNativeDownloads()" class="px-5 py-2.5 rounded-full bg-white/10 border border-white/15 text-white text-xs font-bold">Offline Downloads</button>
+        </div>
+      </div>`;
   }
 }
 
@@ -754,6 +843,7 @@ async function loadBrowse(append = false) {
   if (b.loading) return;
   b.loading = true;
 
+  const ep = { movies: '/movies', series: '/tv-series', anime: '/animation' }[b.type];
   const label = { movies: 'Movies', series: 'TV Series', anime: 'Anime' }[b.type];
 
   if (!append) {
@@ -763,22 +853,16 @@ async function loadBrowse(append = false) {
     $('browse-sentinel').innerHTML = `<div class="w-6 h-6 mx-auto rounded-full border-2 border-accent border-t-transparent animate-spin"></div>`;
   }
 
-  const sortMap = { foryou: '', hottest: 'Hottest', latest: 'Latest', rating: 'Rating' };
-  const params = new URLSearchParams({ page: b.page, per_page: 24 });
-  if (sortMap[b.sort]) params.set('sort', sortMap[b.sort]);
-  if (b.type === 'movies') params.set('type', '1');
-  else if (b.type === 'series') params.set('type', '2');
-  else if (b.type === 'anime') params.set('genre', 'Animation');
-
+  const params = new URLSearchParams({ page: b.page, sort: b.sort });
   if (b.genre && b.type !== 'anime') params.set('genre', b.genre);
   if (b.country && b.type !== 'anime') params.set('country', b.country);
   if (b.year && b.type !== 'anime') params.set('year', b.year);
 
   try {
-    const data = await apiGet(`/browse?${params.toString()}`, 120000);
+    const data = await apiGet(`${ep}?${params.toString()}`, 120000);
     const newItems = (data.items || []).map(norm).filter(Boolean);
     b.items = append ? [...b.items, ...newItems] : newItems;
-    b.hasMore = Boolean(data.pageInfo?.hasMore) && newItems.length > 0;
+    b.hasMore = Boolean(data.has_more) && newItems.length > 0;
     b.loading = false;
 
     if (!append) {
@@ -833,7 +917,7 @@ async function loadBrowse(append = false) {
     setupBrowseObserver();
   } catch (e) {
     b.loading = false;
-    if (!append) box.innerHTML = `<div class="pt-36 text-center text-red-400">Error: ${esc(e.message)}</div>`;
+    if (!append) box.innerHTML = `<div class="pt-36 text-center px-4 space-y-3"><p class="text-red-400">Error: ${esc(e.message)}</p><button onclick="loadBrowse(false)" class="px-5 py-2 rounded-full bg-accent text-white text-xs font-bold">Retry</button></div>`;
     else if ($('browse-sentinel')) $('browse-sentinel').innerHTML = `<button onclick="loadBrowse(true)" class="px-5 py-2 rounded-full bg-white/10 text-xs text-white">Retry</button>`;
   }
 }
@@ -870,20 +954,18 @@ function renderLibrary() {
 }
 
 async function openDetail(item, autoplay = false, fromPop = false) {
-  const targetId = item?.subjectId || item?.slug;
-  if (!targetId) { toast('Title details unavailable'); return; }
+  if (!item?.slug) { toast('Title details unavailable'); return; }
   triggerDirectAd();
   stopAppPlayer();
   clearInterval(state.heroTimer);
   showDetailView();
 
-  const slug = item.slug || targetId;
-  const cached = getMetaItem(slug);
+  const cached = getMetaItem(item.slug);
   const cleanInitTitle = (item.title && !/^loading/i.test(item.title.trim())) ? item.title : cached.title;
   const cleanInitPoster = item.poster || cached.poster || '';
 
   if (!fromPop) {
-    history.pushState({ view: 'detail', slug, item: { ...item, slug, title: cleanInitTitle, poster: cleanInitPoster } }, '', `?watch=${encodeURIComponent(slug)}`);
+    history.pushState({ view: 'detail', slug: item.slug, item: { ...item, title: cleanInitTitle, poster: cleanInitPoster } }, '', `?watch=${encodeURIComponent(item.slug)}`);
   }
 
   $('detail-view').innerHTML = `
@@ -900,44 +982,37 @@ async function openDetail(item, autoplay = false, fromPop = false) {
     </div>`;
 
   try {
-    const data = await apiGet(`/title/${encodeURIComponent(targetId)}`, 180000);
-    const t = data.title || {};
+    const res = await apiGet(`/detail/${encodeURIComponent(item.slug)}`, 180000);
+    const data = res.data || res;
+    const sub = data.subject || {};
+    const dubs = data.dubs || [];
     const stars = data.stars || [];
-    const rawDubs = data.dubs || [];
-    const rawSeasons = data.seasons || [];
+    const rawSeasons = data.resource?.seasons || [];
 
-    const seriesSeasons = rawSeasons.filter(s => Number(s.season) > 0);
-    const isSeries = seriesSeasons.length > 0 || t.type === 'series';
-    const seasons = isSeries ? (seriesSeasons.length ? seriesSeasons : [{ season: 1, maxEpisode: 1, episodes: [1] }]) : [];
+    const seriesSeasons = rawSeasons.filter(s => Number(s.se) > 0);
+    const isSeries = seriesSeasons.length > 0 || sub.subjectType === 2;
+    const seasons = isSeries ? (seriesSeasons.length ? seriesSeasons : [{ se: 1, maxEp: 1 }]) : [];
 
-    const sid = t.id || targetId;
-    const realSlug = t.detailPath || slug;
-    const patch = applyCinePatch({ title: t.title || cleanInitTitle, poster: t.poster || cleanInitPoster, slug: realSlug, badge: item.badge || '' });
-    const title = patch?.title || t.title || cleanInitTitle;
-    const poster = patch?.poster || t.poster || cleanInitPoster;
-    const rating = t.imdbRating != null ? String(t.imdbRating) : (item.rating || '');
-    const year = t.releaseDate ? String(t.releaseDate).slice(0, 4) : (item.year || '');
-    const runtime = t.durationSeconds ? `${Math.round(t.durationSeconds / 60)} min` : '';
-    const genre = Array.isArray(t.genre) ? t.genre.join(', ') : (item.genre || '');
-    const country = t.country || '';
-    const desc = t.description || 'No synopsis available.';
+    const patch = applyCinePatch({ title: sub.title || cleanInitTitle, poster: sub.cover?.url || sub.poster_url || cleanInitPoster, slug: item.slug, badge: item.badge || '' });
+    const title = patch?.title || sub.title || cleanInitTitle;
+    const poster = patch?.poster || sub.cover?.url || sub.poster_url || cleanInitPoster;
+    const rating = sub.imdbRatingValue || item.rating || '';
+    const year = (sub.releaseDate ? String(sub.releaseDate).slice(0,4) : '') || item.year || '';
+    const runtime = sub.duration ? `${Math.round(sub.duration / 60)} min` : '';
+    const genre = sub.genre || item.genre || '';
+    const country = sub.countryName || '';
+    const desc = sub.description || 'No synopsis available.';
+    const sid = sub.subjectId || item.subjectId;
 
-    saveMetaCache(realSlug, { title, poster, rating, year, type: isSeries ? 'series' : 'movie', subjectId: sid });
+    saveMetaCache(item.slug, { title, poster, rating, year, type: isSeries ? 'series' : 'movie', subjectId: sid });
 
-    const dubs = rawDubs.map(x => ({
-      title: x.lanName || x.lanCode || 'Audio',
-      code: x.lanCode || '',
-      is_original: Boolean(x.original),
-      subject_id: x.subjectId || sid,
-      slug: x.detailPath || realSlug
-    }));
+    let defDub = dubs.find(d => (d.title || '').toLowerCase().includes(state.prefs.prefDub.toLowerCase())) || dubs.find(d => d.subject_id === sid) || dubs[0] || { title: 'Original Audio', subject_id: sid, slug: item.slug };
 
-    let defDub = dubs.find(d => d.title.toLowerCase().includes(state.prefs.prefDub.toLowerCase())) || dubs.find(d => d.subject_id === sid) || dubs[0] || { title: 'Original Audio', subject_id: sid, slug: realSlug, is_original: true };
-
-    state.detail = { title, poster, slug: realSlug, subjectId: sid, rating, year, runtime, genre, country, desc, dubs, stars, seasons, isSeries, type: isSeries ? 'series' : 'movie', badge: patch?.badge || '' };
+    const savedProg = state.epProgress[item.slug];
+    state.detail = { title, poster, slug: item.slug, subjectId: sid, rating, year, runtime, genre, country, desc, dubs, stars, seasons, isSeries, type: isSeries ? 'series' : 'movie', badge: patch?.badge || '' };
     state.activeDub = defDub;
-    state.activeSe = isSeries ? Number(seasons[0].season) : 0;
-    state.activeEp = isSeries ? (seasons[0].episodes?.[0] || 1) : 0;
+    state.activeSe = isSeries ? (savedProg?.se || Number(seasons[0].se)) : 0;
+    state.activeEp = isSeries ? (savedProg?.ep || 1) : 0;
     state.streamData = null;
     state.streamPromise = null;
     state.streamKey = '';
@@ -948,6 +1023,7 @@ async function openDetail(item, autoplay = false, fromPop = false) {
 
     renderDetailPage();
     prefetchStreamAndSubs();
+    loadRelatedRow();
 
     if (autoplay) playNow(false);
   } catch (e) {
@@ -957,72 +1033,27 @@ async function openDetail(item, autoplay = false, fromPop = false) {
 
 async function fetchStreamOnce(epOverride = null) {
   const sid = state.activeDub?.subject_id || state.detail.subjectId;
+  const slug = state.activeDub?.slug || state.detail.slug;
   const se = state.detail.isSeries ? (epOverride?.se ?? state.activeSe) : 0;
   const ep = state.detail.isSeries ? (epOverride?.ep ?? state.activeEp) : 0;
-  const key = `${sid}_${se}_${ep}`;
+  const key = `${sid}_${slug}_${se}_${ep}`;
 
   if (!epOverride && state.streamKey === key && state.streamPromise) {
     return state.streamPromise;
   }
 
-  const base = (state.config.api_base || CHITRO_ORIGIN + '/api').replace(/\/+$/, '');
   const task = (async () => {
-    const [info, playerHtml] = await Promise.all([
-      apiGet(`/streams/${encodeURIComponent(sid)}?season=${se}&episode=${ep}`, 180000),
-      fetch(`${base}/player/${encodeURIComponent(sid)}?season=${se}&episode=${ep}`).then(r => r.ok ? r.text() : '').catch(() => '')
-    ]);
+    let s = null;
+    try {
+      s = await apiGet(`/stream/${encodeURIComponent(sid)}?detail_path=${encodeURIComponent(slug)}&se=${se}&ep=${ep}`, 180000);
+    } catch {}
 
-    const encMap = {};
-    if (playerHtml) {
-      const m = playerHtml.match(/const DATA=(\{.*?\});/);
-      if (m) {
-        try {
-          const parsed = JSON.parse(m[1]);
-          (parsed.streams || []).forEach(es => {
-            if (es.resolution && es.b && es.k) {
-              encMap[String(es.resolution)] = decChitro(es.b, es.k);
-            }
-          });
-        } catch {}
-      }
+    if (!s || !s.has_resource || !s.sources?.length) {
+      const fb = await chitroStreamFallback(sid, se, ep);
+      if (fb) s = fb;
     }
-
-    const rawList = [...(info.streams || []), ...(info.hls || []), ...(info.dash || [])];
-    const sources = [];
-    const seen = new Set();
-    for (const s of rawList) {
-      if (s.vipLocked || !s.resolution || s.resolution.includes(',')) continue;
-      if (seen.has(s.resolution)) continue;
-      seen.add(s.resolution);
-      const mediaUrl = `${base}/media/${encodeURIComponent(sid)}?season=${se}&episode=${ep}&resolution=${encodeURIComponent(s.resolution)}`;
-      const directUrl = encMap[String(s.resolution)] || '';
-      if (!directUrl && !s.url) continue;
-      sources.push({
-        resolution: s.resolution,
-        format: s.format || 'MP4',
-        size: s.sizeBytes,
-        url: directUrl || mediaUrl,
-        fallbackUrl: mediaUrl
-      });
-    }
-
-    if (!sources.length && Object.keys(encMap).length) {
-      for (const [resKey, directUrl] of Object.entries(encMap)) {
-        sources.push({
-          resolution: resKey,
-          format: 'MP4',
-          size: 0,
-          url: directUrl,
-          fallbackUrl: `${base}/media/${encodeURIComponent(sid)}?season=${se}&episode=${ep}&resolution=${encodeURIComponent(resKey)}`
-        });
-      }
-    }
-
-    return {
-      has_resource: Boolean(info.hasResource) && sources.length > 0,
-      sources,
-      direct_play_url: `${base}/media/${encodeURIComponent(sid)}?season=${se}&episode=${ep}&resolution=best`
-    };
+    if (!s) s = { has_resource: false, sources: [] };
+    return s;
   })();
 
   if (!epOverride) {
@@ -1051,10 +1082,32 @@ function prefetchStreamAndSubs() {
   }
 }
 
+async function loadRelatedRow() {
+  const box = $('related-box');
+  if (!box || !state.detail) return;
+  const g = (state.detail.genre || '').split(',')[0].trim();
+  const ep = state.detail.isSeries ? '/tv-series' : '/movies';
+  const q = new URLSearchParams({ page: 1, sort: 'hottest' });
+  if (g) q.set('genre', g);
+  try {
+    const data = await apiGet(`${ep}?${q.toString()}`, 120000);
+    const items = (data.items || []).map(norm).filter(i => i && i.slug !== state.detail.slug).slice(0, 12);
+    if (!items.length) return;
+    box.innerHTML = `
+      <div class="space-y-3 pt-3 border-t border-white/10">
+        <h3 class="font-display text-lg font-bold text-white">You May Also Like</h3>
+        <div class="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+          ${items.map(i => posterCard(i, true, false)).join('')}
+        </div>
+      </div>`;
+  } catch {}
+}
+
 function renderDetailPage() {
   const d = state.detail;
   const inWL = state.watchlist.some(w => w.slug === d.slug);
   const ap = state.config.admin_patch || {};
+  const initSeIdx = Math.max(0, d.seasons.findIndex(s => Number(s.se) === Number(state.activeSe)));
 
   $('detail-view').innerHTML = `
     <div class="max-w-4xl mx-auto pb-8">
@@ -1170,7 +1223,7 @@ function renderDetailPage() {
                   </button>
                 ` : ''}
                 <select id="se-sel" onchange="drawEpisodes(this.value)" class="bg-[#14161f] border border-white/15 rounded-full px-3.5 py-1.5 text-xs text-white outline-none">
-                  ${d.seasons.map((s, idx) => `<option value="${idx}">Season ${s.season} (${s.maxEpisode || s.episodes?.length || '?'} eps)</option>`).join('')}
+                  ${d.seasons.map((s, idx) => `<option value="${idx}" ${idx===initSeIdx?'selected':''}>Season ${s.se} (${s.maxEp || s.episodes?.length || '?'} eps)</option>`).join('')}
                 </select>
               </div>
             </div>
@@ -1184,7 +1237,7 @@ function renderDetailPage() {
             <div class="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
               ${d.stars.slice(0, 16).map(st => `
                 <div class="w-24 shrink-0 text-center space-y-1.5">
-                  <img src="${esc(st.photo || 'https://via.placeholder.com/150/161822/888?text=Actor')}" onerror="this.src='https://via.placeholder.com/150/161822/888?text=Actor'"
+                  <img src="${esc(st.avatarUrl || 'https://via.placeholder.com/150/161822/888?text=Actor')}" onerror="this.src='https://via.placeholder.com/150/161822/888?text=Actor'"
                     class="w-20 h-20 mx-auto rounded-full object-cover border-2 border-white/15 bg-[#14161f]" />
                   <p class="text-xs font-semibold text-white line-clamp-1">${esc(st.name || '')}</p>
                   <p class="text-[10px] text-gray-400 line-clamp-1">${esc(st.character || '')}</p>
@@ -1193,6 +1246,8 @@ function renderDetailPage() {
             </div>
           </div>
         ` : ''}
+
+        <div id="related-box"></div>
       </div>
     </div>
   `;
@@ -1200,7 +1255,7 @@ function renderDetailPage() {
   drawQualityPills();
   drawDubPills();
   drawSubPills();
-  if (d.isSeries) drawEpisodes(0);
+  if (d.isSeries) drawEpisodes(initSeIdx);
   setupPlayerGestures();
 }
 
@@ -1248,20 +1303,22 @@ function drawDubPills() {
   if (!box) return;
   box.innerHTML = state.detail.dubs.map((dub, idx) => {
     const act = dub.subject_id === state.activeDub?.subject_id;
-    return `<button onclick="pickDub(${idx})" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${act ? 'bg-accent border-accent text-white shadow' : 'bg-[#181a24] border-white/15 text-gray-300'}">${esc(dub.title || dub.code)} <span class="opacity-60 text-[10px] ml-0.5">${dub.is_original?'':'DUB'}</span></button>`;
+    return `<button onclick="pickDub(${idx})" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${act ? 'bg-accent border-accent text-white shadow' : 'bg-[#181a24] border-white/15 text-gray-300'}">${esc(dub.title || dub.language_code)} <span class="opacity-60 text-[10px] ml-0.5">${dub.is_original?'':'DUB'}</span></button>`;
   }).join('');
 }
 
 function drawEpisodes(seIdx) {
   const s = state.detail.seasons[seIdx];
   if (!s) return;
-  const seNum = Number(s.season);
+  const seNum = Number(s.se);
   state.activeSe = seNum;
-  const eps = s.episodes?.length ? s.episodes : Array.from({ length: s.maxEpisode || 12 }, (_, i) => i + 1);
+  const max = s.maxEp || s.episodes?.length || 12;
   const ap = state.config.admin_patch || {};
-  $('ep-list').innerHTML = eps.map(ep => {
-    const act = state.isPlaying && state.activeSe === seNum && state.activeEp === ep;
-    return `
+  const saved = state.epProgress[state.detail.slug];
+  let html = '';
+  for (let ep = 1; ep <= max; ep++) {
+    const act = (state.isPlaying && state.activeSe === seNum && state.activeEp === ep) || (!state.isPlaying && saved?.se === seNum && saved?.ep === ep);
+    html += `
       <div onclick="pickEp(${seNum}, ${ep})" class="cursor-pointer rounded-2xl p-3 border flex items-center justify-between gap-2 transition ${act ? 'bg-accent/20 border-accent text-white' : 'bg-[#12141b] border-white/10 text-gray-200 hover:bg-white/5'}">
         <div class="min-w-0">
           <p class="text-xs font-bold">Episode ${ep}</p>
@@ -1272,7 +1329,8 @@ function drawEpisodes(seIdx) {
         ` : `<span class="text-xs opacity-70">▶</span>`}
       </div>
     `;
-  }).join('');
+  }
+  $('ep-list').innerHTML = html;
 }
 
 function pickDub(idx) {
@@ -1321,18 +1379,33 @@ async function playNow(keepTime = false, fromPop = false) {
   if (!d) return;
 
   state.isPlaying = true;
-  state.history = [{ title: d.title, poster: d.poster, slug: d.slug, subjectId: d.subjectId, rating: d.rating, year: d.year, genre: d.genre, type: d.type, badge: d.badge }, ...state.history.filter(x => x.slug !== d.slug)].slice(0, 30);
+  if (d.isSeries) {
+    state.epProgress[d.slug] = { se: state.activeSe, ep: state.activeEp };
+    try { localStorage.setItem('ma2z_ep_prog', JSON.stringify(state.epProgress)); } catch {}
+  }
+  const badgeTxt = d.isSeries ? `S${state.activeSe}E${state.activeEp}` : d.badge;
+  state.history = [{ title: d.title, poster: d.poster, slug: d.slug, subjectId: d.subjectId, rating: d.rating, year: d.year, genre: d.genre, type: d.type, badge: badgeTxt }, ...state.history.filter(x => x.slug !== d.slug)].slice(0, 30);
   localStorage.setItem('ma2z_history', JSON.stringify(state.history));
 
   if (window.MA2ZApp?.playInline) {
     toast('Loading video...');
     try {
       const s = await fetchStreamOnce();
-      if (!s || !s.has_resource) throw new Error('Stream unavailable');
-      const match = pickFastSource(s.sources || []);
-      const playUrl = match?.url || s.direct_play_url || '';
-      const fallbackUrl = match?.fallbackUrl || s.direct_play_url || '';
-      if (!playUrl) throw new Error('Stream unavailable');
+      const sid = state.activeDub?.subject_id || d.subjectId;
+      const slug = state.activeDub?.slug || d.slug;
+      const se = d.isSeries ? state.activeSe : 0;
+      const ep = d.isSeries ? state.activeEp : 0;
+      const base = (state.config.api_base || 'https://cpapi.devzar.dpdns.org/api/public/v1').replace(/\/+$/, '');
+      const apiPlayFallback = `${base}/stream/${encodeURIComponent(sid)}/play?detail_path=${encodeURIComponent(slug)}&se=${se}&ep=${ep}`;
+
+      let playUrl = '';
+      let fallbackUrl = apiPlayFallback;
+      if (s && s.has_resource) {
+        const match = pickFastSource(s.sources || []);
+        playUrl = match?.url || s.direct_play_url || '';
+        if (match?.fallbackUrl) fallbackUrl = match.fallbackUrl;
+      }
+      if (!playUrl) playUrl = apiPlayFallback;
 
       const playTitle = d.isSeries ? `${d.title} S${state.activeSe} E${state.activeEp}` : d.title;
       window.MA2ZApp.playInline(playUrl, playTitle, state.activeSubUrl || '', fallbackUrl);
@@ -1363,7 +1436,9 @@ async function playNow(keepTime = false, fromPop = false) {
     const s = await fetchStreamOnce();
     if (!s || !s.has_resource) throw new Error('Stream unavailable');
     const match = pickFastSource(s.sources || []);
-    const url = match?.url || s.direct_play_url;
+    const raw = match?.url || s.direct_play_url;
+    const port = window.MA2ZApp?.getProxyPort?.() || 0;
+    const url = port > 0 ? `http://127.0.0.1:${port}/?url=${encodeURIComponent(raw)}` : raw;
     vid.volume = state.volume;
     vid.ontimeupdate = () => {
       if (!vid.duration) return;
@@ -1378,15 +1453,7 @@ async function playNow(keepTime = false, fromPop = false) {
     vid.onplay = () => { $('center-play-ico').innerHTML = PAUSE_SVG; scheduleControlsHide(); };
     vid.onpause = () => { $('center-play-ico').innerHTML = PLAY_SVG; showControlsUI(false); };
     vid.onended = () => { if (state.detail.isSeries && state.prefs.autoplayNext) pickEp(state.activeSe, state.activeEp + 1); };
-    vid.onerror = () => {
-      $('vid-buffering')?.classList.add('hidden');
-      if (match?.fallbackUrl && vid.src !== match.fallbackUrl) {
-        vid.src = match.fallbackUrl;
-        vid.play().catch(() => {});
-      } else {
-        toast('Stream unavailable');
-      }
-    };
+    vid.onerror = () => { $('vid-buffering')?.classList.add('hidden'); toast('Stream unavailable'); };
     vid.src = url;
     vid.play().catch(() => {});
     showControlsUI(true);
@@ -1447,17 +1514,14 @@ function exitPlayerBack() {
 async function loadSubs() {
   if (!state.detail) return;
   const sid = state.activeDub?.subject_id || state.detail.subjectId;
+  const slug = state.activeDub?.slug || state.detail.slug;
   const se = state.detail.isSeries ? state.activeSe : 0;
   const ep = state.detail.isSeries ? state.activeEp : 0;
   state.subList = [];
   state.activeSubUrl = '';
   try {
-    const res = await apiGet(`/subtitles/${encodeURIComponent(sid)}?season=${se}&episode=${ep}`, 180000);
-    state.subList = (res.subtitles || []).map(c => ({
-      lan: c.language || 'en',
-      lanName: c.languageName || c.language || 'Subtitle',
-      url: c.url ? (c.url.includes('format=vtt') ? c.url : `${c.url}&format=vtt`) : ''
-    })).filter(c => c.url);
+    const res = await apiGet(`/stream/${encodeURIComponent(sid)}/captions?detail_path=${encodeURIComponent(slug)}&se=${se}&ep=${ep}`, 180000);
+    state.subList = res.captions || [];
     drawSubPills();
   } catch {}
 }
@@ -1522,9 +1586,9 @@ async function openDownloadModal(epOverride = null) {
     }
 
     window._dlOpts = list.map((src) => {
-      const resRaw = src.resolution || 'HD';
+      const resRaw = src.resolution || src.quality || 'HD';
       const resLabel = String(resRaw).includes('p') ? resRaw : `${resRaw}p`;
-      const sizeTxt = formatSize(src.size);
+      const sizeTxt = formatSize(src.size || src.file_size || src.fileSize || src.size_bytes || src.bytes);
       const cleanTitle = `${d.title}${epClean} ${resLabel}`.replace(/[^\w\s.-]/g, ' ').replace(/\s+/g, ' ').trim();
       const fileName = `Moviea2z - ${cleanTitle}.mp4`;
       return { url: src.url, resLabel, sizeTxt, fileName, se, ep };
@@ -1581,23 +1645,26 @@ function renderBatchModalContent() {
   const seasons = state.detail.seasons;
   const s = seasons[state.batchSeIdx] || seasons[0];
   if (!s) return;
-  const seNum = Number(s.season);
-  const eps = s.episodes?.length ? s.episodes : Array.from({ length: s.maxEpisode || 12 }, (_, i) => i + 1);
+  const seNum = Number(s.se);
+  const maxEp = s.maxEp || s.episodes?.length || 12;
 
   $('batch-title').textContent = `${state.detail.title} — Season ${seNum}`;
   $('batch-season-pills').innerHTML = seasons.map((sn, idx) => {
     const act = idx === state.batchSeIdx;
-    return `<button onclick="selectBatchSeason(${idx})" class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition ${act ? 'bg-accent border-accent text-white' : 'bg-white/5 border-white/15 text-gray-300'}">Season ${sn.season} (${sn.maxEpisode || sn.episodes?.length || '?'} eps)</button>`;
+    return `<button onclick="selectBatchSeason(${idx})" class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold border transition ${act ? 'bg-accent border-accent text-white' : 'bg-white/5 border-white/15 text-gray-300'}">Season ${sn.se} (${sn.maxEp || sn.episodes?.length || '?'} eps)</button>`;
   }).join('');
 
   drawBatchQualityPills();
 
-  $('batch-ep-list').innerHTML = eps.map(ep => `
-    <label class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
-      <input type="checkbox" value="${ep}" checked onchange="updateBatchCount()" class="batch-ep-cb w-4 h-4 accent-[#e50914] rounded" />
-      <span class="text-xs font-semibold text-white">Episode ${ep}</span>
-    </label>
-  `).join('');
+  let html = '';
+  for (let ep = 1; ep <= maxEp; ep++) {
+    html += `
+      <label class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
+        <input type="checkbox" value="${ep}" checked onchange="updateBatchCount()" class="batch-ep-cb w-4 h-4 accent-[#e50914] rounded" />
+        <span class="text-xs font-semibold text-white">Episode ${ep}</span>
+      </label>`;
+  }
+  $('batch-ep-list').innerHTML = html;
   updateBatchCount();
 }
 
@@ -1612,7 +1679,7 @@ function updateBatchCount() {
   const cbs = [...document.querySelectorAll('.batch-ep-cb')];
   const sel = cbs.filter(c => c.checked).length;
   const s = state.detail.seasons[state.batchSeIdx] || state.detail.seasons[0];
-  const seNum = s ? Number(s.season) : 1;
+  const seNum = s ? Number(s.se) : 1;
   $('batch-count').textContent = `Season ${seNum}: ${sel} / ${cbs.length} selected`;
   $('batch-toggle-btn').textContent = sel === cbs.length ? 'Deselect All' : 'Select All';
   const btn = $('batch-go-btn');
@@ -1637,7 +1704,7 @@ async function runBatchDownload() {
   btn.disabled = true;
   const d = state.detail;
   const s = d.seasons[state.batchSeIdx] || d.seasons[0];
-  const se = s ? Number(s.season) : 1;
+  const se = s ? Number(s.se) : 1;
   const queue = [];
 
   for (let i = 0; i < eps.length; i += 3) {
@@ -1858,13 +1925,8 @@ $('search-input').addEventListener('input', (e) => {
   if (v.length < 2) { $('suggest-pills').innerHTML = ''; return; }
   sDeb = setTimeout(async () => {
     try {
-      const d = await apiGet(`/suggest?q=${encodeURIComponent(v)}`, 60000);
-      const list = d?.items || d?.suggestions || d?.list || (Array.isArray(d) ? d : []);
-      $('suggest-pills').innerHTML = list.slice(0, 6).map(s => {
-        const t = typeof s === 'string' ? s : (s.title || s.name || s.word || '');
-        if (!t) return '';
-        return `<button data-t="${esc(t)}" onclick="quickSearch(this.dataset.t)" class="px-3 py-1 rounded-full bg-white/10 text-xs text-gray-200 hover:bg-accent">${esc(t)}</button>`;
-      }).join('');
+      const d = await apiGet(`/search/suggest?q=${encodeURIComponent(v)}`, 60000);
+      $('suggest-pills').innerHTML = (d.suggestions || []).slice(0, 6).map(s => `<button data-t="${esc(s.title)}" onclick="quickSearch(this.dataset.t)" class="px-3 py-1 rounded-full bg-white/10 text-xs text-gray-200 hover:bg-accent">${esc(s.title)}</button>`).join('');
     } catch {}
   }, 220);
 });
@@ -1892,9 +1954,9 @@ async function runSearch(append = false) {
   }
 
   try {
-    const d = await apiGet(`/search?q=${encodeURIComponent(q)}&page=${state.searchPage}&per_page=24&type=${state.searchType}`, 60000);
+    const d = await apiGet(`/search?q=${encodeURIComponent(q)}&page=${state.searchPage}&per_page=30&type=${state.searchType}`, 60000);
     const items = (d.items || []).map(norm).filter(Boolean);
-    state.searchHasMore = items.length > 0 && Boolean(d.pageInfo?.hasMore);
+    state.searchHasMore = items.length > 0 && Boolean(d.has_more !== undefined ? d.has_more : (d.total_pages ? state.searchPage < d.total_pages : items.length >= 24));
     state.searchLoading = false;
 
     const cardsHtml = items.map(i => {
@@ -1947,3 +2009,4 @@ document.addEventListener('keydown', (e) => {
 </script>
 </body>
 </html>
+```
