@@ -20,17 +20,17 @@
     .bg-accent { background-color: var(--accent) !important; }
     .text-accent { color: var(--accent) !important; }
     .border-accent { border-color: var(--accent) !important; }
-    .docked-nav { background: rgba(13, 14, 20, 0.96); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid rgba(255,255,255,0.1); }
+    .docked-nav { background: rgba(13, 14, 20, 0.97); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid rgba(255,255,255,0.1); }
     body.perf-ultra .docked-nav { background: #0d0e14; backdrop-filter: none; -webkit-backdrop-filter: none; }
     body.tv-mode { font-size: 18px; }
     .hero-fade { background: linear-gradient(180deg, rgba(5,6,8,0.65) 0%, rgba(5,6,8,0.1) 35%, rgba(5,6,8,0.88) 78%, #050608 100%); }
     @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
     .skeleton { background: linear-gradient(90deg, #111319 25%, #1b1e28 50%, #111319 75%); background-size: 200% 100%; animation: shimmer 1.3s infinite; }
     .card-press:active { transform: scale(0.97); }
-    .player-pill { background: rgba(12, 13, 18, 0.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.16); }
+    .player-pill { background: rgba(12, 13, 18, 0.82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.16); }
     .player-popover { background: rgba(14, 16, 23, 0.96); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.14); }
-    input[type="range"].scrubber { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.28); outline: none; }
-    input[type="range"].scrubber::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); cursor: pointer; box-shadow: 0 0 8px rgba(229,9,20,0.8); }
+    input[type="range"].scrubber { -webkit-appearance: none; appearance: none; height: 5px; border-radius: 999px; background: rgba(255,255,255,0.3); outline: none; touch-action: none; }
+    input[type="range"].scrubber::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 17px; height: 17px; border-radius: 50%; background: var(--accent); cursor: pointer; box-shadow: 0 0 8px rgba(229,9,20,0.9); }
   </style>
   <style id="admin-custom-css"></style>
 </head>
@@ -68,7 +68,6 @@
     <div id="detail-view" class="hidden"></div>
   </main>
 
-  <!-- DOCKED 5-BUTTON BOTTOM BAR (FIXED AT BOTTOM, NO FLOATING) -->
   <nav id="bottom-nav" class="fixed bottom-0 inset-x-0 z-40 docked-nav h-16 px-1 grid grid-cols-5 items-center text-[11px] font-medium">
     <button data-tab="home" onclick="go('home')" class="tab-btn flex flex-col items-center justify-center gap-1 py-1.5 text-accent">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
@@ -140,6 +139,7 @@
     </div>
   </div>
 
+  <!-- SINGLE DOWNLOAD MODAL -->
   <div id="download-modal" onclick="if(event.target===this) closeDownloadModal()" class="hidden fixed inset-0 z-[75] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
     <div class="w-full max-w-md bg-[#12141c] border border-white/15 rounded-3xl p-6 space-y-4 shadow-2xl text-center">
       <div class="space-y-1.5">
@@ -148,6 +148,36 @@
       </div>
       <div id="dl-modal-list" class="space-y-2.5 max-h-[52vh] overflow-y-auto no-scrollbar"></div>
       <button onclick="closeDownloadModal()" class="w-full py-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm transition">Cancel</button>
+    </div>
+  </div>
+
+  <!-- SEASON BATCH / SELECT ALL DOWNLOAD MODAL -->
+  <div id="batch-modal" onclick="if(event.target===this) closeBatchModal()" class="hidden fixed inset-0 z-[76] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-[#12141c] border border-white/15 rounded-3xl p-5 space-y-4 shadow-2xl">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 id="batch-title" class="font-display font-bold text-base text-white leading-snug">Download Season</h3>
+          <p class="text-[11px] text-gray-400">Select quality &amp; episodes to download all at once</p>
+        </div>
+        <button onclick="closeBatchModal()" class="w-7 h-7 rounded-full bg-white/10 text-gray-300 text-xs flex items-center justify-center">✕</button>
+      </div>
+
+      <div class="space-y-1.5">
+        <span class="text-[10px] font-bold tracking-wider text-gray-400 uppercase">Choose Quality</span>
+        <div id="batch-qual-pills" class="flex flex-wrap gap-2"></div>
+      </div>
+
+      <div class="flex items-center justify-between pt-1 border-t border-white/10">
+        <span id="batch-count" class="text-xs font-semibold text-gray-300">Selected: 0</span>
+        <button onclick="toggleAllBatchEps()" id="batch-toggle-btn" class="px-3 py-1 rounded-full bg-white/10 text-[11px] font-bold text-white">Deselect All</button>
+      </div>
+
+      <div id="batch-ep-list" class="grid grid-cols-2 gap-2 max-h-[38vh] overflow-y-auto no-scrollbar"></div>
+
+      <div class="space-y-2 pt-1">
+        <button onclick="runBatchDownload()" id="batch-go-btn" class="w-full py-3 rounded-full bg-accent text-white font-bold text-sm shadow-lg transition">↓ Download Selected</button>
+        <button onclick="closeBatchModal()" class="w-full py-2.5 rounded-full bg-white/10 text-white font-semibold text-xs">Cancel</button>
+      </div>
     </div>
   </div>
 
@@ -227,15 +257,17 @@ const state = {
   streamKey: '',
   activeRes: '',
   availableRes: ['1080', '720', '480', '360'],
+  batchRes: '480',
+  batchBusy: false,
   playMode: 'php',
   triedFallback: false,
   isPlaying: false,
+  isScrubbing: false,
   speed: 1,
   volume: 1,
   brightness: 1,
   controlsVisible: true,
   controlsHideTimer: null,
-  sleepTimerId: null,
   deferredInstall: null
 };
 
@@ -245,6 +277,10 @@ let browseObserver = null;
 let searchObserver = null;
 
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.deferredInstall = e; });
+document.addEventListener('fullscreenchange', () => {
+  const fs = !!document.fullscreenElement;
+  $('bottom-nav')?.classList.toggle('hidden', fs);
+});
 
 function toast(msg) {
   const el = $('toast');
@@ -446,6 +482,7 @@ function showDetailView() {
 window.addEventListener('popstate', (e) => {
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   $('download-modal').classList.add('hidden');
+  $('batch-modal').classList.add('hidden');
   $('shortcuts-modal').classList.add('hidden');
 
   const st = e.state;
@@ -470,6 +507,7 @@ window.addEventListener('popstate', (e) => {
   $('search-modal').classList.add('hidden');
 
   if (st.view === 'download') { $('download-modal').classList.remove('hidden'); return; }
+  if (st.view === 'batch') { $('batch-modal').classList.remove('hidden'); return; }
   if (st.view === 'shortcuts') { $('shortcuts-modal').classList.remove('hidden'); return; }
 
   if (st.view === 'player' && state.detail && state.detail.slug === st.slug) {
@@ -942,7 +980,6 @@ function renderDetailPage() {
 
   $('detail-view').innerHTML = `
     <div class="max-w-4xl mx-auto pb-8">
-      <!-- YOUTUBE-STYLE STICKY TOP VIDEO STAGE -->
       <div id="stage-box" class="sticky top-0 z-30 w-full aspect-video bg-black overflow-hidden select-none shadow-2xl border-b border-white/10">
         <button onclick="exitPlayerBack()" aria-label="Back" class="player-ui-fade absolute top-3 left-3 z-40 w-9 h-9 rounded-full player-pill flex items-center justify-center text-white transition-opacity duration-300">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M15 19l-7-7 7-7"/></svg>
@@ -962,7 +999,7 @@ function renderDetailPage() {
         <div id="custom-player" class="hidden absolute inset-0 bg-black overflow-hidden">
           <video id="vid" playsinline preload="auto" class="absolute inset-0 w-full h-full" style="object-fit:${esc(state.prefs.videoFit)}; filter:brightness(${state.brightness})"></video>
 
-          <div id="vid-buffering" class="hidden pointer-events-none absolute inset-0 z-25 flex items-center justify-center bg-black/40">
+          <div id="vid-buffering" class="hidden pointer-events-none absolute inset-0 z-25 flex items-center justify-center bg-black/45">
             <div class="w-10 h-10 rounded-full border-4 border-accent border-t-transparent animate-spin"></div>
           </div>
 
@@ -1020,17 +1057,21 @@ function renderDetailPage() {
             <button onclick="event.stopPropagation(); skip(10)" class="pointer-events-auto w-11 h-11 rounded-full player-pill text-white text-[11px] font-bold flex items-center justify-center active:scale-90 transition">+10</button>
           </div>
 
-          <div id="vid-bottom-bar" class="player-ui-fade absolute bottom-2.5 inset-x-3 z-30 transition-opacity duration-300">
+          <div id="vid-bottom-bar" ontouchstart="event.stopPropagation(); window.MA2ZApp?.setSwipeLock?.(true)" ontouchend="event.stopPropagation(); window.MA2ZApp?.setSwipeLock?.(false)" onclick="event.stopPropagation()" class="player-ui-fade absolute bottom-2 inset-x-3 z-30 transition-opacity duration-300">
             <div class="player-pill rounded-full px-3.5 py-2 flex items-center gap-3 text-[11px] font-mono text-gray-200">
               <span id="v-cur" class="shrink-0">0:00</span>
-              <input id="v-seek" type="range" min="0" max="100" value="0" oninput="seekToPct(this.value)" class="scrubber flex-1 cursor-pointer" />
+              <input id="v-seek" type="range" min="0" max="100" value="0"
+                ontouchstart="event.stopPropagation(); state.isScrubbing=true; window.MA2ZApp?.setSwipeLock?.(true)"
+                ontouchend="event.stopPropagation(); state.isScrubbing=false; window.MA2ZApp?.setSwipeLock?.(false)"
+                oninput="seekToPct(this.value)"
+                onchange="state.isScrubbing=false; seekToPct(this.value)"
+                class="scrubber flex-1 cursor-pointer" />
               <span id="v-rem" class="shrink-0">-0:00</span>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- YOUTUBE-STYLE MOVIE INFO & ALL CONTROLS ON ONE PAGE -->
       <div class="px-4 sm:px-6 pt-4 space-y-5">
         <div class="space-y-1.5">
           <h1 class="font-display text-xl sm:text-2xl font-black text-white leading-snug">${esc(d.title)}</h1>
@@ -1045,7 +1086,6 @@ function renderDetailPage() {
           <p id="yt-desc" onclick="this.classList.toggle('line-clamp-2')" class="text-xs text-gray-400 leading-relaxed line-clamp-2 cursor-pointer pt-1">${esc(d.desc)}</p>
         </div>
 
-        <!-- YOUTUBE ACTION PILLS ROW -->
         <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
           <button onclick="playNow(false)" id="main-play-btn" class="shrink-0 px-4 py-2.5 rounded-full bg-accent text-white font-bold text-xs flex items-center gap-1.5 shadow-lg">
             ▶ Play ${d.isSeries ? `S${state.activeSe}E${state.activeEp}` : ''}
@@ -1058,11 +1098,6 @@ function renderDetailPage() {
           <button onclick="toggleWL()" id="wl-btn" class="shrink-0 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-xs">
             ${inWL ? '✓ Saved' : '+ Watchlist'}
           </button>
-          ${window.MA2ZApp?.playVideo ? `
-            <button onclick="launchExoPlayer()" class="shrink-0 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-xs flex items-center gap-1">
-              ⚡ ExoPlayer
-            </button>
-          ` : ''}
           ${ap.enable_share !== false ? `
             <button onclick="shareTitle()" class="shrink-0 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-xs">
               ↗ Share
@@ -1070,13 +1105,11 @@ function renderDetailPage() {
           ` : ''}
         </div>
 
-        <!-- QUALITY SELECTOR RIGHT ON THE PAGE -->
         <div class="space-y-2 bg-[#11131a] border border-white/10 rounded-2xl p-3.5">
           <p class="text-[11px] font-bold tracking-wider text-gray-400 uppercase">🎞️ Video Quality</p>
           <div id="quality-pills" class="flex flex-wrap gap-2"></div>
         </div>
 
-        <!-- AUDIO / DUB EDITIONS RIGHT ON THE PAGE -->
         ${d.dubs.length ? `
           <div class="space-y-2 bg-[#11131a] border border-white/10 rounded-2xl p-3.5">
             <p class="text-[11px] font-bold tracking-wider text-gray-400 uppercase">🎧 Audio &amp; Dub Editions (${d.dubs.length})</p>
@@ -1088,11 +1121,18 @@ function renderDetailPage() {
 
         ${d.isSeries ? `
           <div class="space-y-3 pt-2 border-t border-white/10">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 class="font-display text-lg font-bold text-white">Episodes</h3>
-              <select id="se-sel" onchange="drawEpisodes(this.value)" class="bg-[#14161f] border border-white/15 rounded-full px-3.5 py-1.5 text-xs text-white outline-none">
-                ${d.seasons.map((s, idx) => `<option value="${idx}">Season ${s.se} (${s.maxEp || s.episodes?.length || '?'} eps)</option>`).join('')}
-              </select>
+              <div class="flex items-center gap-2">
+                ${ap.enable_downloads !== false ? `
+                  <button onclick="openBatchDownloadModal()" class="px-3.5 py-1.5 rounded-full bg-accent text-white text-xs font-bold shadow flex items-center gap-1">
+                    ↓ Download All
+                  </button>
+                ` : ''}
+                <select id="se-sel" onchange="drawEpisodes(this.value)" class="bg-[#14161f] border border-white/15 rounded-full px-3.5 py-1.5 text-xs text-white outline-none">
+                  ${d.seasons.map((s, idx) => `<option value="${idx}">Season ${s.se} (${s.maxEp || s.episodes?.length || '?'} eps)</option>`).join('')}
+                </select>
+              </div>
             </div>
             <div id="ep-list" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5"></div>
           </div>
@@ -1205,10 +1245,11 @@ function switchSrvMode() {
   if (state.isPlaying) playNow(true);
 }
 
-function pickFastSource(sources) {
+function pickFastSource(sources, prefRes = '') {
   if (!sources || !sources.length) return null;
-  if (state.activeRes) {
-    return sources.find(x => String(x.resolution).includes(state.activeRes)) || sources[0];
+  const target = prefRes || state.activeRes;
+  if (target) {
+    return sources.find(x => String(x.resolution).includes(target)) || sources[0];
   }
   return sources.find(x => String(x.resolution).includes('480'))
     || sources.find(x => String(x.resolution).includes('720'))
@@ -1238,33 +1279,6 @@ async function resolveStreamUrl(epOverride = null) {
   let u = `${base}/stream/${encodeURIComponent(sid)}/play?detail_path=${encodeURIComponent(slug)}&se=${se}&ep=${ep}`;
   if (state.activeRes) u += `&res=${encodeURIComponent(state.activeRes)}`;
   return u;
-}
-
-async function launchExoPlayer() {
-  if (!window.MA2ZApp?.playVideo || !state.detail) return;
-  const d = state.detail;
-  $('vid')?.pause();
-  toast('Opening ExoPlayer...');
-  try {
-    const s = await fetchStreamOnce();
-    let playUrl = '';
-    if (s && s.has_resource) {
-      const match = pickFastSource(s.sources || []);
-      playUrl = match?.url || s.direct_play_url || '';
-    }
-    if (!playUrl) {
-      const sid = state.activeDub?.subject_id || d.subjectId;
-      const slug = state.activeDub?.slug || d.slug;
-      const se = d.isSeries ? state.activeSe : 0;
-      const ep = d.isSeries ? state.activeEp : 0;
-      const base = (state.config.api_base || 'https://cpapi.devzar.dpdns.org/api/public/v1').replace(/\/+$/, '');
-      playUrl = `${base}/stream/${encodeURIComponent(sid)}/play?detail_path=${encodeURIComponent(slug)}&se=${se}&ep=${ep}`;
-    }
-    const playTitle = d.isSeries ? `${d.title} S${state.activeSe} E${state.activeEp}` : d.title;
-    window.MA2ZApp.playVideo(playUrl, playTitle, d.poster || '', d.slug || '');
-  } catch (e) {
-    toast('Error: ' + e.message);
-  }
 }
 
 async function playNow(keepTime = false, fromPop = false) {
@@ -1299,7 +1313,7 @@ async function playNow(keepTime = false, fromPop = false) {
       $('v-cur').textContent = fmtTime(vid.currentTime);
       $('v-rem').textContent = '-' + fmtTime(Math.max(0, vid.duration - vid.currentTime));
       const pct = (vid.currentTime / vid.duration) * 100;
-      $('v-seek').value = pct;
+      if (!state.isScrubbing) $('v-seek').value = pct;
       const arc = $('play-ring-arc');
       if (arc) arc.style.strokeDashoffset = 182.2 - (182.2 * pct / 100);
     };
@@ -1323,10 +1337,9 @@ async function playNow(keepTime = false, fromPop = false) {
         state.triedFallback = true;
         state.playMode = state.playMode === 'php' ? 'api' : 'php';
         playNow(true, true);
-      } else if (window.MA2ZApp?.playVideo) {
-        launchExoPlayer();
       } else {
-        toast('Stream error — Try switching quality or ExoPlayer');
+        const err = window.MA2ZApp?.getLastProxyError?.() || '';
+        toast(err ? `Stream error (${err}) — Try other quality/episode` : 'Stream unavailable — Try another quality');
       }
     };
 
@@ -1439,9 +1452,9 @@ function showControlsUI(autoHide = true) {
 function scheduleControlsHide() {
   clearTimeout(state.controlsHideTimer);
   const vid = $('vid');
-  if (!vid || vid.paused) return;
+  if (!vid || vid.paused || state.isScrubbing) return;
   state.controlsHideTimer = setTimeout(() => {
-    if (!$('player-menu-pop')?.classList.contains('hidden')) return;
+    if (state.isScrubbing || !$('player-menu-pop')?.classList.contains('hidden')) return;
     state.controlsVisible = false;
     document.querySelectorAll('.player-ui-fade').forEach(el => {
       el.style.opacity = '0';
@@ -1682,6 +1695,124 @@ async function openDownloadModal(epOverride = null) {
 function closeDownloadModal() {
   if (history.state?.view === 'download') history.back();
   else $('download-modal').classList.add('hidden');
+}
+
+// -------------------- SEASON BATCH DOWNLOAD (SELECT ALL + QUALITY) --------------------
+function openBatchDownloadModal() {
+  if (!state.detail?.isSeries) return;
+  const seIdx = $('se-sel')?.value || 0;
+  const s = state.detail.seasons[seIdx] || state.detail.seasons[0];
+  if (!s) return;
+  const seNum = Number(s.se);
+  const maxEp = s.maxEp || s.episodes?.length || 12;
+  state.activeSe = seNum;
+  state.batchBusy = false;
+
+  if (!state.availableRes.includes(state.batchRes)) {
+    state.batchRes = state.availableRes.includes('480') ? '480' : (state.availableRes[0] || '720');
+  }
+
+  $('batch-title').textContent = `${state.detail.title} — Season ${seNum}`;
+  drawBatchQualityPills();
+
+  let html = '';
+  for (let ep = 1; ep <= maxEp; ep++) {
+    html += `
+      <label class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
+        <input type="checkbox" value="${ep}" checked onchange="updateBatchCount()" class="batch-ep-cb w-4 h-4 accent-[#e50914] rounded" />
+        <span class="text-xs font-semibold text-white">Episode ${ep}</span>
+      </label>`;
+  }
+  $('batch-ep-list').innerHTML = html;
+  updateBatchCount();
+
+  $('batch-modal').classList.remove('hidden');
+  history.pushState({ ...(history.state || { view: 'detail' }), view: 'batch' }, '', location.search);
+}
+
+function drawBatchQualityPills() {
+  $('batch-qual-pills').innerHTML = state.availableRes.map(r => {
+    const act = state.batchRes === r;
+    return `<button onclick="state.batchRes='${r}'; drawBatchQualityPills()" class="px-3.5 py-1.5 rounded-full text-xs font-bold border transition ${act ? 'bg-accent border-accent text-white' : 'bg-white/5 border-white/15 text-gray-300'}">${r}p</button>`;
+  }).join('');
+}
+
+function updateBatchCount() {
+  const cbs = [...document.querySelectorAll('.batch-ep-cb')];
+  const sel = cbs.filter(c => c.checked).length;
+  $('batch-count').textContent = `Selected: ${sel} / ${cbs.length}`;
+  $('batch-toggle-btn').textContent = sel === cbs.length ? 'Deselect All' : 'Select All';
+  const btn = $('batch-go-btn');
+  btn.disabled = sel === 0 || state.batchBusy;
+  if (!state.batchBusy) btn.textContent = `↓ Download Selected (${sel} Episodes · ${state.batchRes}p)`;
+}
+
+function toggleAllBatchEps() {
+  const cbs = [...document.querySelectorAll('.batch-ep-cb')];
+  const allChecked = cbs.every(c => c.checked);
+  cbs.forEach(c => c.checked = !allChecked);
+  updateBatchCount();
+}
+
+async function runBatchDownload() {
+  if (state.batchBusy) return;
+  const eps = [...document.querySelectorAll('.batch-ep-cb:checked')].map(c => Number(c.value));
+  if (!eps.length) { toast('Select at least 1 episode'); return; }
+
+  state.batchBusy = true;
+  const btn = $('batch-go-btn');
+  btn.disabled = true;
+  const d = state.detail;
+  const se = state.activeSe;
+  const queue = [];
+
+  for (let i = 0; i < eps.length; i += 3) {
+    const chunk = eps.slice(i, i + 3);
+    btn.textContent = `Preparing ${Math.min(i + chunk.length, eps.length)} / ${eps.length}...`;
+    const results = await Promise.all(chunk.map(async (ep) => {
+      try {
+        const s = await fetchStreamOnce({ se, ep });
+        const match = pickFastSource(s?.sources || [], state.batchRes);
+        const url = match?.url || s?.direct_play_url || '';
+        if (!url) return null;
+        return {
+          url,
+          title: `Episode ${ep} (${state.batchRes}p)`,
+          posterUrl: d.poster || '',
+          slug: d.slug || '',
+          seriesTitle: d.title,
+          season: se,
+          episode: ep
+        };
+      } catch { return null; }
+    }));
+    results.forEach(r => { if (r) queue.push(r); });
+  }
+
+  state.batchBusy = false;
+  if (!queue.length) {
+    toast('No links found for selected episodes');
+    updateBatchCount();
+    return;
+  }
+
+  if (window.MA2ZApp?.downloadBatch) {
+    window.MA2ZApp.downloadBatch(JSON.stringify(queue));
+  } else {
+    queue.forEach((q, i) => setTimeout(() => {
+      const a = document.createElement('a');
+      a.href = `proxy.php?url=${encodeURIComponent(q.url)}&download=1&name=${encodeURIComponent(`${d.title} S${se} E${q.episode}.mp4`)}`;
+      a.click();
+    }, i * 600));
+    toast(`Queued ${queue.length} episodes!`);
+  }
+  recordDownloadItem();
+  closeBatchModal();
+}
+
+function closeBatchModal() {
+  if (history.state?.view === 'batch') history.back();
+  else $('batch-modal').classList.add('hidden');
 }
 
 function closeShortcutsModal() {
@@ -1942,4 +2073,4 @@ document.addEventListener('keydown', (e) => {
 </script>
 </body>
 </html>
-``
+```
