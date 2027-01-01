@@ -130,6 +130,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         setContentView(R.layout.activity_player);
 
         playerContainer = findViewById(R.id.playerContainer);
@@ -195,7 +196,7 @@ public class PlayerActivity extends AppCompatActivity {
         btnLock.setOnClickListener(v -> setLocked(true));
         btnUnlock.setOnClickListener(v -> setLocked(false));
         btnNextEp.setOnClickListener(v -> playNextEpisode());
-        btnDetailsPill.setOnClickListener(v -> showOfflineDetailsDialog());
+        btnDetailsPill.setOnClickListener(v -> openMoviePageDetails());
         btnDownloadMorePill.setOnClickListener(v -> openDownloadMoreInMain());
         btnRefreshForYou.setOnClickListener(v -> {
             forYouPage = (forYouPage % 6) + 1;
@@ -231,7 +232,6 @@ public class PlayerActivity extends AppCompatActivity {
     private void handleBackAction() {
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-            osdHandler.postDelayed(() -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR), 1500);
         } else {
             finish();
         }
@@ -286,15 +286,22 @@ public class PlayerActivity extends AppCompatActivity {
             Glide.with(this).load(poster).circleCrop().into(ivMiniPoster);
         }
 
+        boolean online = isOnline();
+        btnDownloadMorePill.setVisibility(online ? View.VISIBLE : View.GONE);
+
         if (isSeries && currentItem != null) {
             List<DownloadItem> allEps = DownloadRepository.getInstance(this).getEpisodesForSeries(currentItem.seriesId);
             Set<Integer> seasons = new LinkedHashSet<>();
-            for (DownloadItem ep : allEps) seasons.add(ep.season > 0 ? ep.season : 1);
+            int completedCount = 0;
+            for (DownloadItem ep : allEps) {
+                seasons.add(ep.season > 0 ? ep.season : 1);
+                if (DownloadItem.STATUS_COMPLETED.equals(ep.status)) completedCount++;
+            }
             List<Integer> seasonList = new ArrayList<>(seasons);
             Collections.sort(seasonList);
 
-            tvMovieMeta.setText("📺 Series  |  Offline Ready  |  " + seasonList.size() + " season" + (seasonList.size() > 1 ? "s" : ""));
-            tvResourcesSub.setText(allEps.size() + " episode" + (allEps.size() > 1 ? "s" : "") + " downloaded");
+            tvMovieMeta.setText("📺 Series  |  " + (online ? "Downloaded" : "Offline") + "  |  " + completedCount + " / " + allEps.size() + " Episodes");
+            tvResourcesSub.setText(completedCount + " downloaded");
 
             renderSeasonTabs(seasonList, allEps);
             renderEpisodeCards(allEps);
@@ -303,7 +310,7 @@ public class PlayerActivity extends AppCompatActivity {
                     ? (currentItem.totalBytes > 0 ? currentItem.totalBytes : (currentItem.filePath != null ? new File(currentItem.filePath).length() : 0))
                     : 0;
             tvMovieMeta.setText("🎬 Movie  |  " + (isOfflineMode ? "Offline Ready" : "Streaming") + (sz > 0 ? ("  |  " + formatSize(sz)) : ""));
-            tvResourcesSub.setText(isOfflineMode ? "Saved MP4" : "Online Stream");
+            tvResourcesSub.setText(isOfflineMode ? "1 Downloaded" : "Online Stream");
             playerSeasonScroll.setVisibility(View.GONE);
             renderSingleMovieCard(sz);
         }
@@ -459,13 +466,21 @@ public class PlayerActivity extends AppCompatActivity {
         renderMovieBoxDetailsUI();
     }
 
+    private void openMoviePageDetails() {
+        if (isOnline() && currentItem != null && currentItem.slug != null && !currentItem.slug.isEmpty()) {
+            openDownloadMoreInMain();
+        } else {
+            showOfflineDetailsDialog();
+        }
+    }
+
     private void showOfflineDetailsDialog() {
         String title = tvMovieHeaderTitle.getText().toString();
         String meta = tvMovieMeta.getText().toString();
-        String path = currentItem != null && currentItem.filePath != null ? currentItem.filePath : "Streaming Online";
+        String path = currentItem != null && currentItem.filePath != null ? currentItem.filePath : "N/A";
         new AlertDialog.Builder(this)
                 .setTitle(title)
-                .setMessage(meta + "\n\nLocation:\n" + path)
+                .setMessage(meta + "\n\nSaved Location:\n" + path)
                 .setPositiveButton("OK", null)
                 .show();
     }
@@ -880,9 +895,8 @@ public class PlayerActivity extends AppCompatActivity {
         if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         } else {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         }
-        osdHandler.postDelayed(() -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR), 1500);
     }
 
     private void cycleAspect() {
