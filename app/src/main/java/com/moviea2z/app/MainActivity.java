@@ -17,6 +17,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -38,10 +39,28 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
+import androidx.annotation.OptIn;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.ui.AspectRatioFrameLayout;
+import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
@@ -65,10 +84,12 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -79,6 +100,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 
+@OptIn(markerClass = UnstableApi.class)
 public class MainActivity extends AppCompatActivity implements DownloadRepository.Listener {
 
     private static final String APP_PATCHES_URL = "https://ss-viral-zone-default-rtdb.firebaseio.com/ma2z_app_patches.json";
@@ -113,6 +135,28 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private View customView = null;
     private WebChromeClient.CustomViewCallback customViewCallback = null;
     private FrameLayout fullscreenContainer = null;
+
+    // Inline YouTube-style Native ExoPlayer
+    private FrameLayout inlinePlayerBox;
+    private PlayerView inlinePlayerView;
+    private ProgressBar inlineSpinner;
+    private ExoPlayer inlineExo;
+    private TextView btnInlineSpeed;
+    private TextView btnInlineFit;
+    private TextView btnInlineFs;
+    private boolean isInlineFullscreen = false;
+    private String currentInlineUrl = "";
+    private String currentInlineSub = "";
+    private boolean inlineTriedProxy = false;
+    private final float[] inlineSpeeds = {1.0f, 1.25f, 1.5f, 2.0f, 0.75f};
+    private int inlineSpeedIdx = 0;
+    private final int[] inlineFits = {
+            AspectRatioFrameLayout.RESIZE_MODE_FIT,
+            AspectRatioFrameLayout.RESIZE_MODE_FILL,
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    };
+    private final String[] inlineFitNames = {"Fit", "Fill", "Zoom"};
+    private int inlineFitIdx = 0;
 
     private ServerSocket localProxyServer;
     private volatile int localProxyPort = 18456;
@@ -190,6 +234,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             refreshDownloadsUI();
         });
 
+        setupInlinePlayer();
         setupSwipeRefresh();
         setupDownloadsList();
         setupWebView();
@@ -201,6 +246,220 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         webView.loadUrl(currentSiteUrl);
         fetchRemoteAppPatches(true);
         handleExtraIntent(getIntent());
+    }
+
+    private void setupInlinePlayer() {
+        FrameLayout contentRoot = findViewById(android.R.id.content);
+        int width = getResources().getDisplayMetrics().widthPixels;
+        int playerH = Math.round(width * 9f / 16f);
+        float d = getResources().getDisplayMetrics().density;
+
+        inlinePlayerBox = new FrameLayout(this);
+        inlinePlayerBox.setBackgroundColor(Color.BLACK);
+        inlinePlayerBox.setVisibility(View.GONE);
+        FrameLayout.LayoutParams boxLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, playerH, Gravity.TOP);
+        inlinePlayerBox.setLayoutParams(boxLp);
+
+        inlinePlayerView = new PlayerView(this);
+        inlinePlayerView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        inlinePlayerView.setUseController(true);
+        inlinePlayerView.setControllerShowTimeoutMs(2200);
+        inlinePlayerView.setControllerHideOnTouch(true);
+        inlinePlayerView.setShowPreviousButton(false);
+        inlinePlayerView.setShowNextButton(false);
+        inlinePlayerView.setShowRewindButton(true);
+        inlinePlayerView.setShowFastForwardButton(true);
+        inlinePlayerBox.addView(inlinePlayerView);
+
+        inlineSpinner = new ProgressBar(this);
+        FrameLayout.LayoutParams spLp = new FrameLayout.LayoutParams(
+                Math.round(42 * d), Math.round(42 * d), Gravity.CENTER);
+        inlineSpinner.setLayoutParams(spLp);
+        inlineSpinner.setVisibility(View.GONE);
+        inlinePlayerBox.addView(inlineSpinner);
+
+        // Top Left Back Button
+        TextView btnBack = makeOverlayBtn("‹", d);
+        FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(
+                Math.round(36 * d), Math.round(36 * d), Gravity.TOP | Gravity.START);
+        backLp.setMargins(Math.round(10 * d), Math.round(10 * d), 0, 0);
+        btnBack.setLayoutParams(backLp);
+        btnBack.setTextSize(22f);
+        btnBack.setOnClickListener(v -> {
+            if (isInlineFullscreen) {
+                toggleInlineFullscreen();
+            } else {
+                stopInlinePlayer();
+                if (webView.canGoBack()) webView.goBack();
+            }
+        });
+        inlinePlayerBox.addView(btnBack);
+
+        // Top Right Controls (Speed, Fit, Fullscreen)
+        LinearLayout topRight = new LinearLayout(this);
+        topRight.setOrientation(LinearLayout.HORIZONTAL);
+        FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        trLp.setMargins(0, Math.round(10 * d), Math.round(10 * d), 0);
+        topRight.setLayoutParams(trLp);
+
+        btnInlineSpeed = makeOverlayBtn("1.0x", d);
+        btnInlineSpeed.setOnClickListener(v -> {
+            if (inlineExo == null) return;
+            inlineSpeedIdx = (inlineSpeedIdx + 1) % inlineSpeeds.length;
+            float sp = inlineSpeeds[inlineSpeedIdx];
+            inlineExo.setPlaybackSpeed(sp);
+            btnInlineSpeed.setText(sp + "x");
+        });
+
+        btnInlineFit = makeOverlayBtn("Fit", d);
+        LinearLayout.LayoutParams fitLp = (LinearLayout.LayoutParams) btnInlineFit.getLayoutParams();
+        fitLp.setMargins(Math.round(6 * d), 0, Math.round(6 * d), 0);
+        btnInlineFit.setOnClickListener(v -> {
+            inlineFitIdx = (inlineFitIdx + 1) % inlineFits.length;
+            inlinePlayerView.setResizeMode(inlineFits[inlineFitIdx]);
+            btnInlineFit.setText(inlineFitNames[inlineFitIdx]);
+        });
+
+        btnInlineFs = makeOverlayBtn("⛶", d);
+        btnInlineFs.setOnClickListener(v -> toggleInlineFullscreen());
+
+        topRight.addView(btnInlineSpeed);
+        topRight.addView(btnInlineFit);
+        topRight.addView(btnInlineFs);
+        inlinePlayerBox.addView(topRight);
+
+        inlinePlayerView.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) vis -> {
+            btnBack.setVisibility(vis);
+            topRight.setVisibility(vis);
+        });
+
+        contentRoot.addView(inlinePlayerBox);
+    }
+
+    private TextView makeOverlayBtn(String text, float d) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(12f);
+        tv.setTypeface(null, android.graphics.Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(Math.round(10 * d), Math.round(6 * d), Math.round(10 * d), Math.round(6 * d));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(18 * d);
+        bg.setColor(0x990D0E14);
+        bg.setStroke(Math.round(1 * d), 0x33FFFFFF);
+        tv.setBackground(bg);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return tv;
+    }
+
+    private void ensureInlineExo() {
+        if (inlineExo != null) return;
+        Map<String, String> headers = new HashMap<>();
+        headers.put("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
+        headers.put("Referer", "https://movieboxhd.net/");
+        headers.put("Origin", "https://movieboxhd.net");
+
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setConnectTimeoutMs(12000)
+                .setReadTimeoutMs(20000)
+                .setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(headers);
+
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(8000, 25000, 700, 1500)
+                .build();
+
+        inlineExo = new ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, httpFactory)))
+                .build();
+
+        inlinePlayerView.setPlayer(inlineExo);
+        inlineExo.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_BUFFERING) {
+                    inlineSpinner.setVisibility(View.VISIBLE);
+                } else {
+                    inlineSpinner.setVisibility(View.GONE);
+                }
+                if (state == Player.STATE_ENDED) {
+                    webView.evaluateJavascript("if(window.__onInlineEnded) window.__onInlineEnded();", null);
+                }
+            }
+
+            @Override
+            public void onPlayerError(@NonNull PlaybackException error) {
+                inlineSpinner.setVisibility(View.GONE);
+                if (!inlineTriedProxy && !currentInlineUrl.isEmpty() && !currentInlineUrl.startsWith("http://127.0.0.1")) {
+                    inlineTriedProxy = true;
+                    String proxied = "http://127.0.0.1:" + localProxyPort + "/?url=" + Uri.encode(currentInlineUrl);
+                    startInlineMedia(proxied, currentInlineSub);
+                } else {
+                    Toast.makeText(MainActivity.this, "Video error: " + error.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+    }
+
+    private void startInlineMedia(String url, String subUrl) {
+        ensureInlineExo();
+        inlinePlayerBox.setVisibility(View.VISIBLE);
+        inlineSpinner.setVisibility(View.VISIBLE);
+
+        MediaItem.Builder mb = new MediaItem.Builder().setUri(Uri.parse(url));
+        if (subUrl != null && !subUrl.isEmpty()) {
+            String mime = subUrl.toLowerCase(Locale.US).contains(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
+            MediaItem.SubtitleConfiguration sub = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
+                    .setMimeType(mime)
+                    .setLanguage("en")
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build();
+            mb.setSubtitleConfigurations(Collections.singletonList(sub));
+        }
+
+        inlineExo.setMediaItem(mb.build());
+        inlineExo.prepare();
+        inlineExo.setPlayWhenReady(true);
+    }
+
+    private void stopInlinePlayer() {
+        if (isInlineFullscreen) toggleInlineFullscreen();
+        if (inlineExo != null) {
+            inlineExo.stop();
+            inlineExo.clearMediaItems();
+        }
+        inlineSpinner.setVisibility(View.GONE);
+        inlinePlayerBox.setVisibility(View.GONE);
+    }
+
+    private void toggleInlineFullscreen() {
+        isInlineFullscreen = !isInlineFullscreen;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) inlinePlayerBox.getLayoutParams();
+        if (isInlineFullscreen) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            inlinePlayerBox.setLayoutParams(lp);
+            WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+            WindowInsetsControllerCompat c = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+            c.hide(WindowInsetsCompat.Type.systemBars());
+            c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        } else {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            int w = Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels);
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = Math.round(w * 9f / 16f);
+            inlinePlayerBox.setLayoutParams(lp);
+            WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
+            WindowInsetsControllerCompat c = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+            c.show(WindowInsetsCompat.Type.systemBars());
+        }
     }
 
     private void loadAssetHtmlCache() {
@@ -310,36 +569,15 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 return;
             }
 
-            long chunkSize = 2L * 1024L * 1024L;
-            long start = 0L;
-            long end = chunkSize - 1;
-            if (rangeHeader != null && rangeHeader.toLowerCase(Locale.US).startsWith("bytes=")) {
-                String r = rangeHeader.substring(6).trim();
-                int dash = r.indexOf('-');
-                if (dash > 0) {
-                    try {
-                        start = Long.parseLong(r.substring(0, dash).trim());
-                        String endStr = r.substring(dash + 1).trim();
-                        if (!endStr.isEmpty()) {
-                            long reqEnd = Long.parseLong(endStr);
-                            end = Math.min(reqEnd, start + chunkSize - 1);
-                        } else {
-                            end = start + chunkSize - 1;
-                        }
-                    } catch (Throwable ignored) {
-                        start = 0L;
-                        end = chunkSize - 1;
-                    }
-                }
-            }
-
             Request.Builder rb = new Request.Builder()
                     .url(targetUrl)
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
                     .header("Referer", "https://movieboxhd.net/")
-                    .header("Origin", "https://movieboxhd.net")
-                    .header("Range", "bytes=" + start + "-" + end);
+                    .header("Origin", "https://movieboxhd.net");
 
+            if (rangeHeader != null && !rangeHeader.isEmpty()) {
+                rb.header("Range", rangeHeader);
+            }
             if ("HEAD".equalsIgnoreCase(method)) {
                 rb.head();
             }
@@ -403,6 +641,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         if (intent == null) return;
         String openSlug = intent.getStringExtra("open_watch_slug");
         if (openSlug != null && !openSlug.isEmpty()) {
+            stopInlinePlayer();
             bottomNav.setVisibility(View.GONE);
             bottomNav.setSelectedItemId(R.id.nav_home);
             webContainer.setVisibility(View.VISIBLE);
@@ -422,6 +661,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     @Override
     protected void onPause() {
         syncHandler.removeCallbacks(autoSyncRunnable);
+        if (inlineExo != null && inlineExo.isPlaying()) inlineExo.pause();
         super.onPause();
     }
 
@@ -429,7 +669,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         swipeRefresh.setColorSchemeColors(0xFFE50914);
         swipeRefresh.setProgressBackgroundColorSchemeColor(0xFF181820);
         swipeRefresh.setOnChildScrollUpCallback((parent, child) ->
-                touchInPlayerZone || blockSwipeRefresh || webView.canScrollVertically(-1));
+                (inlinePlayerBox != null && inlinePlayerBox.getVisibility() == View.VISIBLE)
+                        || touchInPlayerZone || blockSwipeRefresh || webView.canScrollVertically(-1));
         swipeRefresh.setOnRefreshListener(() -> {
             offlineDialogShown = false;
             fetchRemoteAppPatches(true);
@@ -772,6 +1013,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                             .setTitle("ইন্টারনেট সংযোগ নেই")
                             .setMessage("আপনি চাইলে এখনই ডাউনলোড করা ভিডিওগুলো অফলাইনে দেখতে পারেন।")
                             .setPositiveButton("Downloads দেখুন", (d, w) -> {
+                                stopInlinePlayer();
                                 webContainer.setVisibility(View.GONE);
                                 downloadsContainer.setVisibility(View.VISIBLE);
                                 bottomNav.setVisibility(View.VISIBLE);
@@ -816,6 +1058,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 downloadsContainer.setVisibility(View.GONE);
                 return true;
             } else if (item.getItemId() == R.id.nav_downloads) {
+                stopInlinePlayer();
                 webContainer.setVisibility(View.GONE);
                 downloadsContainer.setVisibility(View.VISIBLE);
                 bottomNav.setVisibility(View.VISIBLE);
@@ -830,7 +1073,9 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (customView != null) {
+                if (isInlineFullscreen) {
+                    toggleInlineFullscreen();
+                } else if (customView != null) {
                     hideFullscreenView();
                 } else if (downloadsContainer.getVisibility() == View.VISIBLE) {
                     if (currentSeriesId != null) {
@@ -842,10 +1087,15 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                         webContainer.setVisibility(View.VISIBLE);
                         downloadsContainer.setVisibility(View.GONE);
                     }
-                } else if (webView.canGoBack()) {
-                    webView.goBack();
                 } else {
-                    finish();
+                    if (inlinePlayerBox.getVisibility() == View.VISIBLE) {
+                        stopInlinePlayer();
+                    }
+                    if (webView.canGoBack()) {
+                        webView.goBack();
+                    } else {
+                        finish();
+                    }
                 }
             }
         });
@@ -921,6 +1171,10 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
     @Override
     protected void onDestroy() {
+        if (inlineExo != null) {
+            inlineExo.release();
+            inlineExo = null;
+        }
         proxyRunning = false;
         if (localProxyServer != null) {
             try { localProxyServer.close(); } catch (Throwable ignored) {}
@@ -934,10 +1188,37 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
     public class WebAppBridge {
         @JavascriptInterface public boolean isApp() { return true; }
-        @JavascriptInterface public String getAppVersion() { return "3.2"; }
+        @JavascriptInterface public String getAppVersion() { return "4.0"; }
         @JavascriptInterface public int getProxyPort() { return localProxyPort; }
         @JavascriptInterface public String getLastProxyError() { return lastProxyError; }
         @JavascriptInterface public void setSwipeLock(boolean lock) { blockSwipeRefresh = lock; }
+
+        @JavascriptInterface
+        public void playInline(String url, String title, String subUrl) {
+            runOnUiThread(() -> {
+                currentInlineUrl = DownloadRepository.normalizeUrl(url);
+                currentInlineSub = subUrl != null ? subUrl : "";
+                inlineTriedProxy = false;
+                startInlineMedia(currentInlineUrl, currentInlineSub);
+            });
+        }
+
+        @JavascriptInterface
+        public void setInlineSub(String subUrl) {
+            runOnUiThread(() -> {
+                currentInlineSub = subUrl != null ? subUrl : "";
+                if (inlineExo != null && !currentInlineUrl.isEmpty()) {
+                    long pos = inlineExo.getCurrentPosition();
+                    startInlineMedia(currentInlineUrl, currentInlineSub);
+                    if (pos > 0) inlineExo.seekTo(pos);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopInline() {
+            runOnUiThread(() -> stopInlinePlayer());
+        }
 
         @JavascriptInterface
         public void playVideo(String url, String title, String posterUrl, String slug) {
@@ -999,6 +1280,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         @JavascriptInterface
         public void openDownloads() {
             runOnUiThread(() -> {
+                stopInlinePlayer();
                 webContainer.setVisibility(View.GONE);
                 downloadsContainer.setVisibility(View.VISIBLE);
                 bottomNav.setVisibility(View.VISIBLE);
