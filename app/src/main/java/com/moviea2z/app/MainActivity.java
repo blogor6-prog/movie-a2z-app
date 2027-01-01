@@ -57,6 +57,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -73,6 +74,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.Dns;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -115,6 +117,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private ServerSocket localProxyServer;
     private volatile int localProxyPort = 18456;
     private volatile boolean proxyRunning = false;
+    private volatile String lastProxyError = "";
     private ExecutorService proxyExecutor;
     private OkHttpClient streamClient;
     private byte[] cachedIndexBytes = null;
@@ -123,6 +126,13 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private final OkHttpClient syncClient = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
+            .dns(hostname -> {
+                List<InetAddress> list = Dns.SYSTEM.lookup(hostname);
+                List<InetAddress> out = new ArrayList<>(list.size());
+                for (InetAddress a : list) if (a instanceof Inet4Address) out.add(a);
+                for (InetAddress a : list) if (!(a instanceof Inet4Address)) out.add(a);
+                return out;
+            })
             .build();
     private final Handler syncHandler = new Handler(Looper.getMainLooper());
     private volatile String lastPatchesRaw = "";
@@ -139,6 +149,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     protected void onCreate(Bundle savedInstanceState) {
         setupCrashCatcher();
         super.onCreate(savedInstanceState);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         setContentView(R.layout.activity_main);
 
         showLastCrashIfAny();
@@ -207,9 +218,16 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
         try {
             streamClient = new OkHttpClient.Builder()
                     .connectTimeout(15, TimeUnit.SECONDS)
-                    .readTimeout(60, TimeUnit.SECONDS)
+                    .readTimeout(45, TimeUnit.SECONDS)
                     .followRedirects(true)
                     .followSslRedirects(true)
+                    .dns(hostname -> {
+                        List<InetAddress> list = Dns.SYSTEM.lookup(hostname);
+                        List<InetAddress> out = new ArrayList<>(list.size());
+                        for (InetAddress a : list) if (a instanceof Inet4Address) out.add(a);
+                        for (InetAddress a : list) if (!(a instanceof Inet4Address)) out.add(a);
+                        return out;
+                    })
                     .build();
             proxyExecutor = Executors.newCachedThreadPool();
             InetAddress loop = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
@@ -292,21 +310,45 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 return;
             }
 
+            long chunkSize = 2L * 1024L * 1024L;
+            long start = 0L;
+            long end = chunkSize - 1;
+            if (rangeHeader != null && rangeHeader.toLowerCase(Locale.US).startsWith("bytes=")) {
+                String r = rangeHeader.substring(6).trim();
+                int dash = r.indexOf('-');
+                if (dash > 0) {
+                    try {
+                        start = Long.parseLong(r.substring(0, dash).trim());
+                        String endStr = r.substring(dash + 1).trim();
+                        if (!endStr.isEmpty()) {
+                            long reqEnd = Long.parseLong(endStr);
+                            end = Math.min(reqEnd, start + chunkSize - 1);
+                        } else {
+                            end = start + chunkSize - 1;
+                        }
+                    } catch (Throwable ignored) {
+                        start = 0L;
+                        end = chunkSize - 1;
+                    }
+                }
+            }
+
             Request.Builder rb = new Request.Builder()
                     .url(targetUrl)
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
                     .header("Referer", "https://movieboxhd.net/")
-                    .header("Origin", "https://movieboxhd.net");
+                    .header("Origin", "https://movieboxhd.net")
+                    .header("Range", "bytes=" + start + "-" + end);
 
-            if (rangeHeader != null && !rangeHeader.isEmpty()) {
-                rb.header("Range", rangeHeader);
-            }
             if ("HEAD".equalsIgnoreCase(method)) {
                 rb.head();
             }
 
             try (Response res = streamClient.newCall(rb.build()).execute()) {
                 int code = res.code();
+                if (code >= 400) lastProxyError = "HTTP " + code;
+                else lastProxyError = "";
+
                 String msg = (code == 206) ? "Partial Content" : (code == 200 ? "OK" : res.message());
                 if (msg == null || msg.isEmpty()) msg = "OK";
 
@@ -340,7 +382,8 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 }
                 out.flush();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            lastProxyError = e.getClass().getSimpleName();
         } finally {
             try {
                 client.close();
@@ -475,7 +518,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
     private void injectSmartHelper() {
         String helper = "(function(){if(window.__ma2zSmartHelp)return;window.__ma2zSmartHelp=true;" +
                 "document.addEventListener('touchstart',function(e){" +
-                "  var inP=e.target&&e.target.closest&&e.target.closest('#custom-player,#stage-box,#vid-gesture-layer');" +
+                "  var inP=e.target&&e.target.closest&&e.target.closest('#custom-player,#stage-box,#vid-gesture-layer,#vid-bottom-bar,#v-seek');" +
                 "  if(window.MA2ZApp&&window.MA2ZApp.setSwipeLock)window.MA2ZApp.setSwipeLock(!!inP);" +
                 "},{passive:true});" +
                 "document.addEventListener('touchend',function(){" +
@@ -633,7 +676,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
             fullscreenContainer = null;
         }
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         customView = null;
         if (customViewCallback != null) {
             try { customViewCallback.onCustomViewHidden(); } catch (Exception ignored) {}
@@ -694,7 +737,7 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
                 decor.addView(fullscreenContainer, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
             }
 
             @Override
@@ -891,8 +934,9 @@ public class MainActivity extends AppCompatActivity implements DownloadRepositor
 
     public class WebAppBridge {
         @JavascriptInterface public boolean isApp() { return true; }
-        @JavascriptInterface public String getAppVersion() { return "3.1"; }
+        @JavascriptInterface public String getAppVersion() { return "3.2"; }
         @JavascriptInterface public int getProxyPort() { return localProxyPort; }
+        @JavascriptInterface public String getLastProxyError() { return lastProxyError; }
         @JavascriptInterface public void setSwipeLock(boolean lock) { blockSwipeRefresh = lock; }
 
         @JavascriptInterface
