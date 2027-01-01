@@ -107,13 +107,14 @@ public class DownloadService extends Service {
 
                 boolean doneOrPaused = false;
                 for (int attempt = 0; attempt < 3; attempt++) {
-                    int result = downloadWithResume(repo, item);
+                    boolean sendReferer = (attempt == 0);
+                    int result = downloadWithResume(repo, item, sendReferer);
                     if (result == 1 || result == 2 || result == 3) {
                         doneOrPaused = true;
                         break;
                     }
                     try {
-                        Thread.sleep(1200);
+                        Thread.sleep(1000);
                     } catch (InterruptedException ignored) {
                     }
                     if (item.id.equals(pauseRequestedId)) {
@@ -145,7 +146,7 @@ public class DownloadService extends Service {
         }
     }
 
-    private int downloadWithResume(DownloadRepository repo, DownloadItem item) {
+    private int downloadWithResume(DownloadRepository repo, DownloadItem item, boolean sendReferer) {
         try {
             String fixedUrl = DownloadRepository.normalizeUrl(item.url);
             if (!fixedUrl.equals(item.url)) {
@@ -170,9 +171,11 @@ public class DownloadService extends Service {
 
             Request.Builder reqBuilder = new Request.Builder()
                     .url(item.url)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-                    .header("Referer", "https://movieboxhd.net/")
-                    .header("Origin", "https://movieboxhd.net");
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+
+            if (sendReferer) {
+                reqBuilder.header("Referer", "https://movieboxhd.net/");
+            }
 
             if (item.url.contains("moviea2z.infinityfreeapp.com")) {
                 try {
