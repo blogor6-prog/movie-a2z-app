@@ -24,10 +24,15 @@ import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.Dns;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -56,10 +61,17 @@ public class DownloadService extends Service {
         super.onCreate();
         executor = Executors.newSingleThreadExecutor();
         client = new OkHttpClient.Builder()
-                .connectTimeout(30, TimeUnit.SECONDS)
+                .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
+                .dns(hostname -> {
+                    List<InetAddress> list = Dns.SYSTEM.lookup(hostname);
+                    List<InetAddress> out = new ArrayList<>(list.size());
+                    for (InetAddress a : list) if (a instanceof Inet4Address) out.add(a);
+                    for (InetAddress a : list) if (!(a instanceof Inet4Address)) out.add(a);
+                    return out;
+                })
                 .build();
         notifManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         createChannel();
@@ -101,7 +113,7 @@ public class DownloadService extends Service {
                         break;
                     }
                     try {
-                        Thread.sleep(1500);
+                        Thread.sleep(1200);
                     } catch (InterruptedException ignored) {
                     }
                     if (item.id.equals(pauseRequestedId)) {
